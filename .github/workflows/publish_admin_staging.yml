@@ -1,6 +1,6 @@
 # centralized-by: HereLiesAz/workflows
 # central-source-path: .github/workflows/publish_admin_staging.yml
-# central-source-sha256: 77f050ecc9e683b29e8da6841df77b82899dbd52debcdd1053cd1dd4ad486b58
+# central-source-sha256: 0e5a476aa9356266b64c60ada22b39521fe088529f449d9bf68b9e576814c464
 # This file intentionally contains no repository secrets.
 # central-run-tracker: HereLiesAz/workflows
 name: Publish Admin Staging
