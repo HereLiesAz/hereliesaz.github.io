@@ -2,7 +2,9 @@ package com.hereliesaz.admin
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.BorderStroke
@@ -76,6 +78,13 @@ private fun tabLabel(tab: AdminTab): String = when (tab) {
 
 @Composable fun AdminApp(vm: AdminViewModel = viewModel()) {
     var confirmDiscard by remember { mutableStateOf(false) }
+    BackHandler(enabled = vm.authenticated && (vm.selectedArtwork != null || vm.multiSelectionActive || vm.tab != AdminTab.Art)) {
+        when {
+            vm.tab != AdminTab.Art -> vm.tab = AdminTab.Art
+            vm.selectedArtwork != null -> vm.closePainting()
+            vm.multiSelectionActive -> vm.clearArtworkSelection()
+        }
+    }
 
     if (confirmDiscard) {
         AlertDialog(
@@ -294,7 +303,7 @@ private fun tabLabel(tab: AdminTab): String = when (tab) {
             title = { Text("Stage $count for deletion?") },
             text = {
                 Text(
-                    "These photos will be queued for deletion. Nothing is deleted until you tap Submit All.",
+                    "Local draft uploads will be discarded. Repository photos are queued for deletion until Submit All.",
                 )
             },
             confirmButton = {
@@ -318,7 +327,7 @@ private fun tabLabel(tab: AdminTab): String = when (tab) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                "Art (" + (vm.paintings?.size?.toString() ?: "…") + ")",
+                "Art (" + (if (vm.paintings == null) "…" else "${vm.visibleArtwork.size}/${vm.artworkInventory.size}") + ")",
                 style = MaterialTheme.typography.titleLarge,
             )
             OutlinedButton(
@@ -345,14 +354,16 @@ private fun tabLabel(tab: AdminTab): String = when (tab) {
                     )
                     TextButton(vm::clearArtworkSelection) { Text("clear") }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = { confirmBulkBake = true },
                         enabled = vm.selectedBakeIds.isNotEmpty() && !vm.bakeBusy,
                     ) {
                         Text(if (vm.bakeBusy) "queueing…" else "bake " + vm.selectedBakeIds.size + " unbaked")
                     }
-                    DangerButton({ confirmBulkRemove = true }) { Text("delete selected") }
+                    OutlinedButton({ vm.stageArtworkVisibility(vm.selectedArtworkIds, true) }, enabled = !vm.submitBusy) { Text("disable") }
+                    OutlinedButton({ vm.stageArtworkVisibility(vm.selectedArtworkIds, false) }, enabled = !vm.submitBusy) { Text("enable") }
+                    DangerButton({ confirmBulkRemove = true }, !vm.submitBusy) { Text("delete selected") }
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -405,15 +416,48 @@ private fun tabLabel(tab: AdminTab): String = when (tab) {
             }
         }
 
-        val visible = (vm.paintings ?: emptyList()).filter { item ->
-            item.matchesBakeStatus(vm.bakeStatusFilter) &&
-                (
-                    vm.filter.isBlank() ||
-                        item.id.contains(vm.filter, true) ||
-                        item.sourceFilename.orEmpty().contains(vm.filter, true) ||
-                        vm.meta[item.id]?.title.orEmpty().contains(vm.filter, true)
-                )
+        var showFilters by remember { mutableStateOf(false) }
+        OutlinedButton({ showFilters = !showFilters }) {
+            Text("${vm.artworkState.label} · ${vm.artworkShape.label} · ${vm.artworkSort.label} ${if (vm.artworkDescending) "↓" else "↑"}")
         }
+        if (showFilters) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ArtworkState.entries.forEach { state ->
+                    FilterChip(selected = vm.artworkState == state, onClick = { vm.artworkState = state }, label = { Text(state.label) })
+                }
+            }
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ArtworkShape.entries.forEach { shape ->
+                    FilterChip(selected = vm.artworkShape == shape, onClick = { vm.artworkShape = shape }, label = { Text(shape.label) })
+                }
+            }
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ArtworkSort.entries.forEach { sort ->
+                    FilterChip(selected = vm.artworkSort == sort, onClick = {
+                        if (vm.artworkSort == sort) vm.artworkDescending = !vm.artworkDescending
+                        else { vm.artworkSort = sort; vm.artworkDescending = false }
+                    }, label = { Text(sort.label + if (vm.artworkSort == sort) (if (vm.artworkDescending) " ↓" else " ↑") else "") })
+                }
+                OutlinedButton({ vm.artworkDescending = !vm.artworkDescending }) { Text("reverse") }
+            }
+        }
+        val needsFacts = vm.artworkShape != ArtworkShape.All || vm.artworkSort in setOf(ArtworkSort.Pixels, ArtworkSort.Date, ArtworkSort.Ratio)
+        LaunchedEffect(needsFacts, vm.paintings, vm.draft.uploads) {
+            if (needsFacts) vm.loadArtworkFacts()
+        }
+        if (needsFacts && vm.artworkFactsBusy) Text("Reading photo metadata…")
+        if (needsFacts && !vm.artworkFactsBusy && vm.artworkInventory.any { item ->
+            val facts = vm.artworkFacts[item.id]
+            (vm.artworkShape != ArtworkShape.All && facts?.ratio == null) ||
+                when (vm.artworkSort) {
+                    ArtworkSort.Ratio -> facts?.ratio == null
+                    ArtworkSort.Pixels -> facts?.pixels == null
+                    ArtworkSort.Date -> facts?.date == null
+                    else -> false
+                }
+        }) Text("Some photos have unknown metadata; unknown sort values appear last.", color = Ink.copy(alpha = 0.6f))
+        val visible = vm.visibleArtwork
+        if (visible.isEmpty() && vm.paintings != null && !vm.artworkFactsBusy) Text("No artwork matches these filters.")
 
         LazyVerticalGrid(
             columns = GridCells.Adaptive(132.dp),
@@ -454,8 +498,14 @@ private fun tabLabel(tab: AdminTab): String = when (tab) {
                         Text("selected", color = Good)
                     } else {
                         Text(
-                            if (!vm.bakeStatusKnown) "bake status unavailable" else if (item.baked) "live" else "source only",
-                            color = if (vm.bakeStatusKnown && item.baked) Good else Ink.copy(alpha = 0.5f),
+                            buildList {
+                                add(if (!vm.bakeStatusKnown) "bake unknown" else if (item.baked) "baked" else "not baked")
+                                add(when (item.live) { true -> "live"; false -> "not live"; null -> "live unknown" })
+                                if (vm.isArtworkStaged(item.id)) add("staged")
+                                if (item.uploaded == true) add("uploaded")
+                                if (vm.meta[item.id]?.disabled == true) add("disabled")
+                            }.joinToString(" · "),
+                            color = Ink.copy(alpha = 0.7f),
                         )
                     }
                     if (vm.meta[item.id]?.forSale == true) Text("for sale", color = Good)
@@ -475,7 +525,7 @@ private fun tabLabel(tab: AdminTab): String = when (tab) {
         AlertDialog(
             onDismissRequest = { confirmRemove = false },
             title = { Text("Remove $id?") },
-            text = { Text("This stages the removal. Nothing will be deleted until you tap Submit All.") },
+            text = { Text(if (item.remotePresent) "This stages the repository removal until Submit All; any local replacement is discarded." else "Discard this local draft upload?") },
             confirmButton = {
                 DangerButton({ confirmRemove = false; vm.removePainting() }) { Text("remove") }
             },
@@ -498,7 +548,7 @@ private fun tabLabel(tab: AdminTab): String = when (tab) {
 
         NetworkImage(vm.artworkUrl(item), vm, Modifier.fillMaxWidth().height(380.dp))
         Text(
-            if (!vm.bakeStatusKnown) "bake status unavailable" else if (item.baked) "live theater bake" else "source photo — not yet in the theater manifest",
+            if (!item.remotePresent) "local staged upload" else if (!vm.bakeStatusKnown) "bake status unavailable" else if (item.baked) "baked" else "source photo — not yet in the theater manifest",
             color = if (item.baked) Good else Ink.copy(alpha = 0.6f),
         )
 
@@ -555,12 +605,16 @@ private fun tabLabel(tab: AdminTab): String = when (tab) {
             Text("No depth layers yet. This source photo becomes editable here after its theater bake is published.", color = Ink.copy(alpha = 0.6f))
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(vm::savePainting, enabled = !vm.busy && !vm.removalStaged) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(vm::savePainting, enabled = !vm.busy && !vm.removalStaged && !vm.submitBusy) {
                 Text("stage details")
             }
-            DangerButton({ confirmRemove = true }, !vm.busy && !vm.removalStaged) {
-                Text(if (vm.removalStaged) "removal staged" else "stage removal")
+            val disabled = vm.meta[id]?.disabled == true
+            OutlinedButton({ vm.stageArtworkVisibility(setOf(id), !disabled) }, enabled = !vm.busy && !vm.removalStaged && !vm.submitBusy) {
+                Text(if (disabled) "enable" else "disable")
+            }
+            DangerButton({ confirmRemove = true }, !vm.busy && !vm.removalStaged && !vm.submitBusy) {
+                Text(if (vm.removalStaged) "removal staged" else "delete")
             }
         }
 
@@ -873,14 +927,22 @@ private fun formatBytes(bytes: Long): String =
 
 @Composable private fun AddPaintingScreen(vm: AdminViewModel) {
     val context = LocalContext.current
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+    // Both pickers grant read access to the selected URIs, not the whole library.
+    val onPhotosPicked: (List<Uri>) -> Unit = { uris ->
         uris.forEach { uri ->
             runCatching {
                 context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         }
-        vm.chooseUris(uris)
+        if (uris.isNotEmpty()) vm.chooseUris(uris)
     }
+    // The platform Photo Picker includes enabled cloud providers; retain the document browser too.
+    val photoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(), onPhotosPicked,
+    )
+    val filePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments(), onPhotosPicked,
+    )
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 10.dp),
@@ -888,7 +950,11 @@ private fun formatBytes(bytes: Long): String =
     ) {
         Text("Add art", style = MaterialTheme.typography.titleLarge)
         Text("Pick one or more artwork images. They stay on this device until you tap Submit All.")
-        OutlinedButton({ launcher.launch(arrayOf("image/*")) }, enabled = !vm.busy) { Text("choose photos") }
+        OutlinedButton(
+            { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            enabled = !vm.busy,
+        ) { Text("choose photos") }
+        OutlinedButton({ filePicker.launch(arrayOf("image/*")) }, enabled = !vm.busy) { Text("browse files") }
         Text(vm.chosenUris.size.toString() + " selected")
         Button(
             { vm.uploadChosen(context.contentResolver) },

@@ -11,6 +11,10 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -41,9 +45,81 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     var meta by mutableStateOf<Map<String, PaintingMeta>>(emptyMap()); private set
     var filter by mutableStateOf("")
     var bakeStatusFilter by mutableStateOf(BakeStatusFilter.All)
+    var artworkSort by mutableStateOf(ArtworkSort.Name)
+    var artworkDescending by mutableStateOf(false)
+    var artworkShape by mutableStateOf(ArtworkShape.All)
+    var artworkState by mutableStateOf(ArtworkState.All)
+    var artworkFacts by mutableStateOf<Map<String, ArtworkFacts>>(emptyMap()); private set
+    var artworkFactsBusy by mutableStateOf(false); private set
+    private var artworkFactsJob: Job? = null
+    private var artworkRefreshJob: Job? = null
+    private val factsCache = mutableMapOf<String, ArtworkFacts>()
+
+    /** Local staged uploads are visible but must never become remote bake targets before submission. */
+    val artworkInventory: List<ArtworkItem> get() {
+        val byId = paintings.orEmpty().associateBy { it.id }.toMutableMap()
+        draft.uploads.forEach { upload ->
+            val existing = byId[upload.id]
+            val file = File(upload.localPath)
+            byId[upload.id] = (existing ?: ArtworkItem(upload.id, remotePresent = false, live = false, uploaded = false)).copy(
+                localPath = upload.localPath,
+                sourceBytes = file.takeIf { it.isFile }?.length(),
+            )
+        }
+        return byId.values.toList()
+    }
+
+    /** Staged always refers to the persistent local draft, including pending metadata and layer changes. */
+    fun isArtworkStaged(id: String): Boolean = id in draft.metaUpdates || id in draft.bandUpdates || draft.uploads.any { it.id == id }
+
+    val visibleArtwork: List<ArtworkItem> get() {
+        val items = artworkInventory.filter { item ->
+            (bakeStatusFilter == BakeStatusFilter.All || (bakeStatusKnown && item.matchesBakeStatus(bakeStatusFilter))) &&
+                artworkFacts[item.id].matchesShape(artworkShape) &&
+                (filter.isBlank() || item.id.contains(filter, true) || item.sourceFilename.orEmpty().contains(filter, true) || meta[item.id]?.title.orEmpty().contains(filter, true)) &&
+                when (artworkState) {
+                    ArtworkState.All -> true
+                    ArtworkState.Live -> item.live == true
+                    ArtworkState.NotLive -> item.live == false
+                    ArtworkState.Staged -> isArtworkStaged(item.id)
+                    ArtworkState.Uploaded -> item.uploaded == true
+                    ArtworkState.Enabled -> meta[item.id]?.disabled != true
+                    ArtworkState.Disabled -> meta[item.id]?.disabled == true
+                }
+        }
+        return sortArtwork(items, artworkFacts, artworkSort, artworkDescending)
+    }
+
+    /** Read the entire inventory on demand rather than sorting only the loaded thumbnails. */
+    fun loadArtworkFacts() {
+        if (paintings == null || artworkFactsJob?.isActive == true) return
+        val inventory = artworkInventory
+        artworkFactsBusy = true
+        artworkFactsJob = viewModelScope.launch {
+            try {
+                val result = mutableMapOf<String, ArtworkFacts>()
+                for (chunk in inventory.chunked(4)) {
+                    val values = coroutineScope {
+                        chunk.map { item -> async {
+                            val key = item.localPath ?: item.sourceBlob ?: (item.id + ":" + item.baked)
+                            val facts = factsCache[key] ?: try { repo.artworkFacts(item) }
+                                catch (e: CancellationException) { throw e }
+                                catch (_: Exception) { ArtworkFacts() }
+                            Triple(item.id, key, facts)
+                        } }.map { it.await() }
+                    }
+                    values.forEach { (id, key, facts) ->
+                        if (facts.width != null || facts.date != null) factsCache[key] = facts
+                        result[id] = facts
+                    }
+                    artworkFacts = result.toMap()
+                }
+            } finally { artworkFactsBusy = false }
+        }
+    }
     var bakeStatusKnown by mutableStateOf(false); private set
     val selectedBakeIds: List<String>
-        get() = if (bakeStatusKnown) eligibleBakeIds(paintings.orEmpty(), selectedArtworkIds) else emptyList()
+        get() = if (bakeStatusKnown) eligibleBakeIds(artworkInventory, selectedArtworkIds) else emptyList()
     var bakeBusy by mutableStateOf(false); private set
     var bakeMessage by mutableStateOf<String?>(null); private set
     var artMessage by mutableStateOf<String?>(null); private set
@@ -64,6 +140,7 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     var dedupFailure by mutableStateOf(false); private set
     private var dedupDisplayedRunId: Long? = null
     private var dedupExpectedRequestId: String? = null
+    private var dedupRequestedAt: Long = 0
     private var dedupPollingJob: Job? = null
     private var dedupPollStep = 0
 
@@ -179,6 +256,10 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearToken() {
+        artworkRefreshJob?.cancel()
+        artworkFactsJob?.cancel()
+        artworkFacts = emptyMap()
+        factsCache.clear()
         tokenStore.clear()
         tokenInput = ""
         authenticated = false
@@ -204,14 +285,24 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshPaintings() {
         if (!authenticated) return
+        artworkRefreshJob?.cancel()
+        artworkFactsJob?.cancel()
+        artworkFactsJob = null
+        artworkFacts = emptyMap()
+        factsCache.clear()
         bakeStatusKnown = false
         paintings = null
         selectedArtworkIds = emptySet()
         artMessage = "Loading complete photo inventory…"
-        viewModelScope.launch {
+        artworkRefreshJob = viewModelScope.launch {
             try {
                 val source = repo.listSourcePaintings()
-                val bakedResult = runCatching { repo.listBakedPaintings() }
+                val bakedResult = try { Result.success(repo.listBakedPaintings()) }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { Result.failure(e) }
+                val deployed = try { repo.listDeployedPaintings() }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { null }
                 bakeStatusKnown = bakedResult.isSuccess
                 if (!bakeStatusKnown) bakeStatusFilter = BakeStatusFilter.All
                 val bakedIds = bakedResult.getOrDefault(emptyList()).toSet()
@@ -219,23 +310,27 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                 val merged = linkedMapOf<String, ArtworkItem>()
                 source.forEach { item ->
                     if (item.id !in draft.removals) {
-                        merged[item.id] = item.copy(baked = item.id in bakedIds)
+                        merged[item.id] = item.copy(baked = item.id in bakedIds, live = deployed?.contains(item.id))
                     }
                 }
                 bakedIds.forEach { id ->
                     if (id !in merged && id !in draft.removals) {
-                        merged[id] = ArtworkItem(id = id, baked = true)
+                        merged[id] = ArtworkItem(id = id, baked = true, live = deployed?.contains(id), uploaded = false)
                     }
                 }
                 paintings = merged.values.sortedBy { it.id.lowercase() }
 
-                val metaResult = runCatching { repo.loadMeta() }
+                val metaResult = try { Result.success(repo.loadMeta()) }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { Result.failure(e) }
                 val combinedMeta = metaResult.getOrDefault(emptyMap()).toMutableMap()
                 combinedMeta.putAll(draft.metaUpdates)
                 draft.removals.keys.forEach(combinedMeta::remove)
                 meta = combinedMeta
 
                 val warnings = buildList {
+                    if (deployed == null) add("Could not read the deployed gallery; live status is unknown.")
+                    if (source.any { it.uploaded == null }) add("Could not compare main; uploaded status is unknown.")
                     bakedResult.exceptionOrNull()?.let {
                         add("Could not read the live theater manifest: " + (it.message ?: "unknown error"))
                     }
@@ -244,10 +339,12 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 artMessage = if (warnings.isEmpty()) {
-                    "Loaded " + source.size + " source photos; " + bakedIds.size + " are currently live/baked."
+                    "Loaded " + source.size + " source photos; " + bakedIds.size + " baked."
                 } else {
                     "Loaded " + source.size + " source photos. " + warnings.joinToString(" ")
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 paintings = emptyList()
                 artMessage = e.message ?: "Could not load the photo inventory."
@@ -298,16 +395,24 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     fun stageSelectedForRemoval() {
         if (selectedArtworkIds.isEmpty()) return
 
-        val byId = paintings.orEmpty().associateBy { it.id }
+        val byId = artworkInventory.associateBy { it.id }
         val targets = selectedArtworkIds.mapNotNull(byId::get)
         if (targets.isEmpty()) {
             selectedArtworkIds = emptySet()
             return
         }
 
+        stageArtworkRemoval(targets)
+        selectedArtworkIds = emptySet()
+        artMessage = "Local uploads discarded; repository removals await Submit All."
+    }
+
+    /** Discard local uploads and stage remote removals; never upload and delete the same ID. */
+    private fun stageArtworkRemoval(targets: List<ArtworkItem>) {
         val ids = targets.mapTo(linkedSetOf()) { it.id }
+        val removedUploads = draft.uploads.filter { it.id in ids }
         val removals = draft.removals.toMutableMap()
-        targets.forEach { item ->
+        targets.filter { it.remotePresent }.forEach { item ->
             removals[item.id] = StagedRemoval(
                 id = item.id,
                 sourceFilename = item.sourceFilename,
@@ -319,17 +424,27 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             draft.copy(
                 metaUpdates = draft.metaUpdates.filterKeys { it !in ids },
                 bandUpdates = draft.bandUpdates.filterKeys { it !in ids },
+                uploads = draft.uploads.filterNot { it.id in ids },
                 removals = removals,
             ),
         )
-
+        removedUploads.forEach { File(it.localPath).delete() }
         meta = meta.filterKeys { it !in ids }
         paintings = paintings?.filterNot { it.id in ids }
-        selectedArtworkIds = emptySet()
-        artMessage =
-            "Staged " + targets.size + " photo" +
-                (if (targets.size == 1) "" else "s") +
-                " for deletion. Nothing will be deleted until Submit All."
+    }
+
+    /** Stage reversible visibility changes without deleting source files or bake outputs. */
+    fun stageArtworkVisibility(ids: Set<String>, disabled: Boolean) {
+        if (submitBusy) return
+        val currentIds = artworkInventory.mapTo(hashSetOf()) { it.id }
+        val changes = ids.filter { it in currentIds && it !in draft.removals }.associateWith { id ->
+            (draft.metaUpdates[id] ?: meta[id] ?: PaintingMeta()).copy(disabled = disabled)
+        }
+        if (changes.isEmpty()) return
+        persistDraft(draft.copy(metaUpdates = draft.metaUpdates + changes))
+        meta = meta + changes
+        val message = if (disabled) "Staged disable; source and bake retained." else "Staged enable."
+        if (selectedArtwork != null) editorMessage = message else artMessage = message
     }
 
     fun startDedupPolling() {
@@ -337,13 +452,15 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
         dedupPollStep = 0
         dedupPollingJob = viewModelScope.launch {
             while (true) {
-                runCatching { pollDedupStatus() }
-                    .onFailure { error ->
-                        dedupFailure = true
-                        dedupMessage =
-                            "Dedup status check failed: " +
-                                (error.message ?: "unknown error")
-                    }
+                try { pollDedupStatus() }
+                catch (e: CancellationException) { throw e }
+                catch (error: Exception) {
+                    dedupFailure = true
+                    dedupBusy = false
+                    dedupExpectedRequestId = null
+                    dedupMessage = "Central dedup report unavailable: " + (error.message ?: "unknown error") +
+                        ". Check Actions read access to HereLiesAz/workflows."
+                }
 
                 val delayMs = when (dedupPollStep) {
                     0 -> 5_000L
@@ -366,6 +483,7 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
 
         val requestId = UUID.randomUUID().toString()
         dedupExpectedRequestId = requestId
+        dedupRequestedAt = android.os.SystemClock.elapsedRealtime()
         dedupBusy = true
         dedupFailure = false
         dedupMessage =
@@ -390,106 +508,57 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun pollDedupStatus() {
-        val runs = repo.listDedupRuns()
-        if (runs.isEmpty()) {
-            dedupFailure = false
-            dedupBusy = dedupExpectedRequestId != null
-            if (dedupReport == null) {
-                dedupMessage =
-                    if (dedupBusy) {
-                        "Waiting for the queued dedup scan to appear…"
-                    } else {
-                        "No dedup scans have run yet."
-                    }
-            }
-            return
-        }
-
-        val newestSuccessfulRun = runs.firstOrNull {
-            it.status == "completed" && it.conclusion == "success"
-        }
-        if (
-            newestSuccessfulRun != null &&
-            newestSuccessfulRun.id != dedupDisplayedRunId
-        ) {
-            repo.latestAvailableDedupReport(runs)?.let { snapshot ->
-                if (snapshot.runId != dedupDisplayedRunId) {
-                    showDedupSnapshot(snapshot)
-                }
-            }
-        }
-
-        dedupExpectedRequestId?.let { expected ->
-            val requested = runs.firstOrNull { it.displayTitle.contains(expected) }
-            if (requested == null) {
+        val expected = dedupExpectedRequestId
+        if (expected != null) {
+            val snapshot = repo.loadRequestedDedupReport(expected)
+            if (snapshot != null) {
+                if (dedupExpectedRequestId != expected) return
+                showDedupSnapshot(snapshot)
+                dedupExpectedRequestId = null
+                dedupBusy = false
+                dedupFailure = false
+                dedupMessage = dedupSummary(dedupReport)
+            } else if (android.os.SystemClock.elapsedRealtime() - dedupRequestedAt >= 45 * 60_000L) {
+                dedupExpectedRequestId = null
+                dedupBusy = false
+                dedupFailure = true
+                dedupMessage = "No matching central dedup report arrived. Check the central workflow and rescan."
+            } else {
                 dedupBusy = true
-                dedupMessage =
-                    if (dedupReport == null) {
-                        "Waiting for the queued dedup scan to appear…"
-                    } else {
-                        "A newer scan is queued. Showing the latest completed report until it is ready."
-                    }
-                return
+                dedupFailure = false
+                dedupMessage = "Waiting for this request's report in HereLiesAz/workflows…"
             }
-            dedupExpectedRequestId = null
-        }
-
-        val latest = runs.first()
-        if (latest.status != "completed") {
-            dedupFailure = false
-            dedupBusy = true
-            dedupMessage =
-                when (latest.status) {
-                    "queued" ->
-                        "Newest dedup scan is queued."
-                    "in_progress" ->
-                        "Newest dedup scan is running."
-                    else ->
-                        "Newest dedup scan is " + latest.status + "."
-                } +
-                    if (dedupReport != null) {
-                        " Showing the latest completed report until it is ready."
-                    } else {
-                        ""
-                    }
             return
         }
-
-        if (latest.conclusion == "success") {
-            if (dedupDisplayedRunId != latest.id) {
-                val report = repo.loadDedupReport(latest.id)
-                if (report == null) {
-                    dedupBusy = true
-                    dedupMessage =
-                        if (dedupReport == null) {
-                            "Newest scan finished. Waiting for its report…"
-                        } else {
-                            "Newest scan finished. Showing the previous report until the new report is ready."
-                        }
-                    return
-                }
-                showDedupSnapshot(DedupReportSnapshot(latest.id, report))
+        val runs = repo.listDedupRuns()
+        if (dedupExpectedRequestId != null) return
+        val successful = runs.filter { it.status == "completed" && it.conclusion == "success" }
+        if (successful.firstOrNull()?.id != dedupDisplayedRunId) {
+            repo.latestAvailableDedupReport(successful)?.let { snapshot ->
+                if (dedupExpectedRequestId == null && snapshot.runId != dedupDisplayedRunId) showDedupSnapshot(snapshot)
             }
-            dedupBusy = false
-            dedupFailure = false
-            dedupMessage = dedupSummary(dedupReport)
-            return
         }
-
+        if (dedupExpectedRequestId != null) return
+        val latest = runs.firstOrNull()
         dedupBusy = false
-        dedupFailure = true
-        val fallback = repo.latestAvailableDedupReport(runs.drop(1))
-        if (dedupReport == null && fallback != null) {
-            showDedupSnapshot(fallback)
+        when {
+            latest == null -> {
+                dedupFailure = false
+                dedupMessage = "No central dedup scans have run yet."
+            }
+            latest.status != "completed" -> {
+                dedupFailure = false
+                dedupMessage = "Central scan is ${latest.status}; showing the last available report."
+            }
+            latest.conclusion != "success" -> {
+                dedupFailure = true
+                dedupMessage = "Central scan ended: ${latest.conclusion ?: "unknown"}. Showing the last available report."
+            }
+            else -> {
+                dedupFailure = false
+                dedupMessage = if (dedupReport == null) "No retained central dedup report. Start a new scan." else dedupSummary(dedupReport)
+            }
         }
-        dedupMessage =
-            "Newest dedup scan failed: " +
-                (latest.conclusion ?: "unknown failure") +
-                if (dedupReport != null) {
-                    ". Showing the most recent successful report."
-                } else {
-                    ". No successful report is available yet."
-                }
     }
 
     private fun showDedupSnapshot(snapshot: DedupReportSnapshot) {
@@ -639,6 +708,7 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             forSale = paintingForm.forSale,
             price = if (paintingForm.forSale) price else null,
             currency = paintingForm.currency.trim().uppercase().ifBlank { "USD" },
+            disabled = (draft.metaUpdates[id] ?: meta[id])?.disabled == true,
         )
         persistDraft(
             draft.copy(
@@ -652,23 +722,15 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun removePainting() {
+        if (submitBusy) return
         val item = selectedArtwork ?: return
-        val removal = StagedRemoval(
-            id = item.id,
-            sourceFilename = item.sourceFilename,
-            sourceIsSymlink = item.sourceIsSymlink,
-        )
-        persistDraft(
-            draft.copy(
-                metaUpdates = draft.metaUpdates - item.id,
-                bandUpdates = draft.bandUpdates - item.id,
-                removals = draft.removals + (item.id to removal),
-            ),
-        )
-        meta = meta - item.id
-        paintings = paintings?.filterNot { it.id == item.id }
+        stageArtworkRemoval(listOf(item))
+        if (!item.remotePresent) {
+            closePainting()
+            return
+        }
         removalStaged = true
-        editorMessage = "Removal staged. Nothing will be deleted until Submit Changes."
+        editorMessage = "Removal staged. Nothing will be deleted from GitHub until Submit All."
     }
 
     fun chooseUris(uris: List<Uri>) {
@@ -691,6 +753,9 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val next = draftStore.stageUploads(draft, files)
                 persistDraft(next)
+                artworkFactsJob?.cancel()
+                artworkFactsJob = null
+                artworkFacts = emptyMap()
                 chosenUris = emptyList()
                 addMessage =
                     "Staged " + files.size + " photo" +

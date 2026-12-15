@@ -207,6 +207,7 @@ class GitHubApi(private val tokenStore: TokenStore) {
         perPage: Int = 5,
         event: String? = null,
         branch: String? = null,
+        repository: String = REPO,
     ): List<WorkflowRun> {
         val query = buildString {
             append("?per_page=")
@@ -221,7 +222,7 @@ class GitHubApi(private val tokenStore: TokenStore) {
             }
         }
         val json = request(
-            "/repos/$OWNER/$REPO/actions/workflows/" +
+            "/repos/$OWNER/$repository/actions/workflows/" +
                 encodeSegment(workflowFile) +
                 "/runs" +
                 query,
@@ -242,8 +243,8 @@ class GitHubApi(private val tokenStore: TokenStore) {
         }
     }
 
-    suspend fun listRunArtifacts(runId: Long): List<WorkflowArtifact> {
-        val json = request("/repos/$OWNER/$REPO/actions/runs/$runId/artifacts?per_page=100") ?: return emptyList()
+    suspend fun listRunArtifacts(runId: Long, repository: String = REPO): List<WorkflowArtifact> {
+        val json = request("/repos/$OWNER/$repository/actions/runs/$runId/artifacts?per_page=100") ?: return emptyList()
         val artifacts = json.optJSONArray("artifacts") ?: JSONArray()
         return buildList {
             for (i in 0 until artifacts.length()) {
@@ -259,10 +260,25 @@ class GitHubApi(private val tokenStore: TokenStore) {
         }
     }
 
-    suspend fun downloadArtifactZip(artifactId: Long): ByteArray = withContext(Dispatchers.IO) {
+    /** Locate the exact request artifact in the central workflow repository. */
+    suspend fun findCentralDedupArtifact(requestId: String): Pair<Long, WorkflowArtifact>? {
+        val name = "dedup-report-$requestId"
+        val json = request("/repos/$OWNER/workflows/actions/artifacts?name=" + encodeSegment(name)) ?: return null
+        val entries = json.optJSONArray("artifacts") ?: return null
+        for (i in 0 until entries.length()) {
+            val entry = entries.getJSONObject(i)
+            val run = entry.optJSONObject("workflow_run")?.optLong("id") ?: continue
+            if (run > 0 && entry.optString("name") == name && !entry.optBoolean("expired")) {
+                return run to WorkflowArtifact(entry.getLong("id"), name, false)
+            }
+        }
+        return null
+    }
+
+    suspend fun downloadArtifactZip(artifactId: Long, repository: String = REPO): ByteArray = withContext(Dispatchers.IO) {
         val token = tokenStore.load()
         if (token.isBlank()) throw GitHubApiException("No gh_token saved in the app.", 401)
-        val conn = (URL("https://api.github.com/repos/$OWNER/$REPO/actions/artifacts/$artifactId/zip").openConnection() as HttpURLConnection).apply {
+        val conn = (URL("https://api.github.com/repos/$OWNER/$repository/actions/artifacts/$artifactId/zip").openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 15_000
             readTimeout = 30_000
@@ -302,6 +318,31 @@ class GitHubApi(private val tokenStore: TokenStore) {
         } finally {
             conn.disconnect()
         }
+    }
+
+    /** Read bounded image headers even when a server ignores the Range request. */
+    suspend fun publicImageHeader(url: String): ByteArray = withContext(Dispatchers.IO) {
+        val limit = 1024 * 1024
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000
+            readTimeout = 30_000
+            setRequestProperty("Range", "bytes=0-${limit - 1}")
+            setRequestProperty("Accept-Encoding", "identity")
+        }
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) throw GitHubApiException("Image metadata unavailable: $code", code)
+            conn.inputStream.use { input ->
+                val buffer = ByteArray(limit)
+                var count = 0
+                while (count < limit) {
+                    val n = input.read(buffer, count, limit - count)
+                    if (n <= 0) break
+                    count += n
+                }
+                buffer.copyOf(count)
+            }
+        } finally { conn.disconnect() }
     }
 
     suspend fun publicText(url: String): String = String(publicBytes(url), Charsets.UTF_8)

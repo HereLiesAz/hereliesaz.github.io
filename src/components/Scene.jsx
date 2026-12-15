@@ -81,18 +81,6 @@ export default function Scene() {
   const setBandOverrides = useStore(state => state.setBandOverrides);
   const nodeCount = useStore(state => state.nodes.length);
 
-  // Hand-authored title/description/tags/price, edited via /admin. Best
-  // effort: a missing or malformed file just leaves every painting on its
-  // raw-id fallback (see Overlay.jsx), same as before this existed.
-  useEffect(() => {
-    let cancelled = false;
-    fetch('/meta.json')
-      .then(r => (r.ok ? r.json() : {}))
-      .catch(() => ({}))
-      .then(meta => { if (!cancelled) setMeta(meta); });
-    return () => { cancelled = true; };
-  }, [setMeta]);
-
   // Hand-authored, per-painting depth-band visibility, edited via /admin's
   // band editor. Same best-effort fetch pattern as meta.json above — a
   // missing/malformed file just means every painting renders its full,
@@ -149,6 +137,16 @@ export default function Scene() {
   // textured planes instead of going pitch-black.
   useEffect(() => {
     let cancelled = false;
+    // Visibility is metadata, not destruction of source files or bake outputs.
+    // Refuse to expose artwork whose visibility could not be verified.
+    const metadata = fetch('/meta.json').then(r => {
+      if (!r.ok) throw new Error('Painting visibility metadata unavailable');
+      return r.json();
+    }).then(meta => {
+      if (!meta || typeof meta !== 'object' || Array.isArray(meta)) throw new Error('Invalid painting metadata');
+      if (!cancelled) setMeta(meta);
+      return meta;
+    });
     const loadFromTheater = Promise.all([
       fetch('/data/theater/_manifest.json')
         .then(r => (r.ok ? r.json() : []))
@@ -207,12 +205,22 @@ export default function Scene() {
     // nodes[0] made repeat visits feel like a fixed lobby.
     const pickStart = (nodes) => nodes[Math.floor(Math.random() * nodes.length)].id;
 
-    loadFromTheater
-      .then(theater => {
+    // Both graph paths use exactly the same visibility rule, including their edges.
+    const install = (graph, schemaVersion, meta) => {
+      const nodes = graph.nodes.filter(node => meta[node.id]?.disabled !== true);
+      if (nodes.length === 0) {
+        setLoadError('No enabled paintings are available.');
+        return;
+      }
+      const ids = new Set(nodes.map(node => node.id));
+      setGraph({ schemaVersion, nodes, edges: graph.edges.filter(edge => ids.has(edge.source) && ids.has(edge.target)) });
+      setStartNode(pickStart(nodes));
+    };
+    Promise.all([loadFromTheater, metadata])
+      .then(([theater, meta]) => {
         if (cancelled) return;
         if (theater && theater.nodes.length > 0) {
-          setGraph({ schemaVersion: 5, nodes: theater.nodes, edges: theater.edges });
-          setStartNode(pickStart(theater.nodes));
+          install(theater, 5, meta);
           return;
         }
         console.warn("[Scene] theater manifest missing/empty; falling back to graph.json.");
@@ -227,13 +235,14 @@ export default function Scene() {
             setLoadError("Unable to load gallery — please refresh.");
             return;
           }
-          setGraph({ schemaVersion: 2, nodes: g.nodes, edges: g.edges });
-          setStartNode(pickStart(g.nodes));
+          install(g, 2, meta);
         });
+      }).catch(() => {
+        if (!cancelled) setLoadError('Unable to verify painting visibility — please refresh.');
       });
 
     return () => { cancelled = true; };
-  }, [setGraph, setStartNode, setLoadError]);
+  }, [setGraph, setStartNode, setLoadError, setMeta]);
 
   const currentSegmentIndex = useStore(state => state.currentSegmentIndex);
 

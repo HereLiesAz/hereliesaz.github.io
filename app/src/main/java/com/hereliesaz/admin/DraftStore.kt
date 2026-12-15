@@ -162,6 +162,7 @@ class DraftStore(context: Context) {
             .put("description", meta.description)
             .put("tags", JSONArray(meta.tags))
             .put("forSale", meta.forSale)
+            .put("disabled", meta.disabled)
             .apply {
                 if (meta.forSale && meta.price != null) {
                     put("price", meta.price)
@@ -178,6 +179,7 @@ class DraftStore(context: Context) {
             forSale = root.optBoolean("forSale", false),
             price = if (root.has("price")) root.optDouble("price") else null,
             currency = root.optString("currency", "USD"),
+            disabled = root.optBoolean("disabled", false),
         )
     }
 

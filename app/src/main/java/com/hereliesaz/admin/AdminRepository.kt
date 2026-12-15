@@ -3,6 +3,9 @@ package com.hereliesaz.admin
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.media.ExifInterface
+import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -33,9 +36,14 @@ class AdminRepository(private val api: GitHubApi) {
     }
 
     suspend fun listSourcePaintings(): List<ArtworkItem> {
-        api.ensureBranch(ADMIN_BRANCH)
+        val revision = api.ensureBranch(ADMIN_BRANCH)
         val prefix = "public/assets/"
-        return api.listRepoTree(ADMIN_BRANCH)
+        val tree = api.listRepoTree(revision)
+        val byPath = tree.associateBy { it.path }
+        val main = try { api.listRepoTree(GitHubApi.BRANCH).associateBy { it.path } }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { null }
+        return tree
             .asSequence()
             .filter { it.type == "blob" && it.path.startsWith(prefix) }
             .mapNotNull { entry ->
@@ -43,14 +51,70 @@ class AdminRepository(private val api: GitHubApi) {
                 if ('/' in relative || !isImageFilename(relative)) return@mapNotNull null
                 val dot = relative.lastIndexOf('.')
                 val id = if (dot > 0) relative.substring(0, dot) else relative
+                val symlink = entry.mode == "120000"
+                val path = if (symlink) "${prefix}raw/$relative" else entry.path
+                val original = byPath[path]?.takeIf { it.type == "blob" && it.mode != "120000" }
                 ArtworkItem(
                     id = id,
                     sourceFilename = relative,
-                    sourceIsSymlink = entry.mode == "120000",
+                    sourceIsSymlink = symlink,
+                    sourceBytes = original?.size,
+                    sourcePath = path,
+                    sourceRevision = revision,
+                    sourceBlob = original?.sha,
+                    uploaded = main?.let { it[entry.path]?.sha != entry.sha || it[path]?.sha != original?.sha },
                 )
             }
             .sortedBy { it.id.lowercase() }
             .toList()
+    }
+
+    /** Read the actual deployed inventory, separately from art-data. */
+    suspend fun listDeployedPaintings(): Set<String> {
+        val base = "https://hereliesaz.github.io"
+        val metadata = JSONObject(api.publicText("$base/meta.json"))
+        val manifest = try { JSONArray(api.publicText("$base/data/theater/_manifest.json")) }
+        catch (e: GitHubApiException) { if (e.status == 404) JSONArray() else throw e }
+        val ids = if (manifest.length() > 0) {
+            List(manifest.length()) { manifest.getString(it) }
+        } else {
+            val nodes = JSONObject(api.publicText("$base/graph.json")).getJSONArray("nodes")
+            List(nodes.length()) { nodes.getJSONObject(it).getString("id") }
+        }
+        return ids.filterNot { metadata.optJSONObject(it)?.optBoolean("disabled", false) == true }.toSet()
+    }
+
+    /** Read original image dimensions and EXIF capture date, without fetching full-resolution images. */
+    suspend fun artworkFacts(item: ArtworkItem): ArtworkFacts = withContext(Dispatchers.IO) {
+        val bytes = when {
+            item.localPath != null -> File(item.localPath).inputStream().use { input ->
+                val buffer = ByteArray(1024 * 1024)
+                var count = 0
+                while (count < buffer.size) {
+                    val n = input.read(buffer, count, buffer.size - count)
+                    if (n <= 0) break
+                    count += n
+                }
+                buffer.copyOf(count)
+            }
+            item.sourcePath != null && item.sourceRevision != null -> api.publicImageHeader(
+                "https://raw.githubusercontent.com/HereLiesAz/hereliesaz.github.io/${item.sourceRevision}/" +
+                    item.sourcePath.split('/').joinToString("/") { GitHubApi.encodeSegment(it) },
+            )
+            item.baked -> api.publicImageHeader(paintingUrl(item.id))
+            else -> return@withContext ArtworkFacts()
+        }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val exif = runCatching { ExifInterface(ByteArrayInputStream(bytes)) }.getOrNull()
+        val orientation = exif?.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        val swapped = orientation in setOf(5, 6, 7, 8)
+        val width = (if (swapped) bounds.outHeight else bounds.outWidth).takeIf { it > 0 }
+        val height = (if (swapped) bounds.outWidth else bounds.outHeight).takeIf { it > 0 }
+        val date = exif?.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
+            ?.takeIf { Regex("[0-9]{4}:[0-9]{2}:[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}").matches(it) }
+            ?.let { it.substring(0, 10).replace(':', '-') + it.substring(10) }
+        ArtworkFacts(width, height, date)
     }
 
     suspend fun loadMeta(): Map<String, PaintingMeta> {
@@ -111,6 +175,7 @@ class AdminRepository(private val api: GitHubApi) {
         "$RAW_ART_DATA_BASE/theater/" + GitHubApi.encodeSegment(id) + ".painting.webp"
 
     fun artworkUrl(item: ArtworkItem): String {
+        item.localPath?.let { return File(it).toURI().toString() }
         if (item.baked) return paintingUrl(item.id)
         val filename = item.sourceFilename ?: return paintingUrl(item.id)
         val relative =
@@ -144,10 +209,10 @@ class AdminRepository(private val api: GitHubApi) {
 
     suspend fun listDedupRuns(): List<WorkflowRun> =
         api.listWorkflowRuns(
-            workflowFile = "dedup_scan.yml",
+            workflowFile = "hereliesaz-github-io-dedup-scan.yml",
             perPage = 30,
             event = "workflow_dispatch",
-            branch = ADMIN_BRANCH,
+            repository = "workflows",
         )
 
     suspend fun listPublishRuns(): List<WorkflowRun> =
@@ -159,11 +224,21 @@ class AdminRepository(private val api: GitHubApi) {
         )
 
     suspend fun loadDedupReport(runId: Long): DedupReport? {
-        val artifact = api.listRunArtifacts(runId)
+        val artifact = api.listRunArtifacts(runId, "workflows")
             .firstOrNull { it.name.startsWith("dedup-report-") && !it.expired }
             ?: return null
-        val zip = api.downloadArtifactZip(artifact.id)
-        val json = extractJsonFromZip(zip) ?: return null
+        return readCentralDedupArtifact(artifact)
+    }
+
+    /** Only return the report whose artifact matches this request UUID. */
+    suspend fun loadRequestedDedupReport(requestId: String): DedupReportSnapshot? {
+        val (runId, artifact) = api.findCentralDedupArtifact(requestId) ?: return null
+        return DedupReportSnapshot(runId, readCentralDedupArtifact(artifact))
+    }
+
+    private suspend fun readCentralDedupArtifact(artifact: WorkflowArtifact): DedupReport {
+        val zip = api.downloadArtifactZip(artifact.id, "workflows")
+        val json = extractJsonFromZip(zip) ?: error("Central dedup artifact contains no JSON report.")
         return parseDedupReport(json)
     }
 
@@ -172,7 +247,7 @@ class AdminRepository(private val api: GitHubApi) {
     ): DedupReportSnapshot? {
         for (run in runs) {
             if (run.status != "completed" || run.conclusion != "success") continue
-            val report = runCatching { loadDedupReport(run.id) }.getOrNull() ?: continue
+            val report = loadDedupReport(run.id) ?: continue
             return DedupReportSnapshot(run.id, report)
         }
         return null
@@ -180,7 +255,9 @@ class AdminRepository(private val api: GitHubApi) {
 
     suspend fun loadBitmap(url: String, maxDimension: Int = 1024): Bitmap? =
         withContext(Dispatchers.Default) {
-            val bytes = api.publicBytes(url)
+            val bytes = if (url.startsWith("file:")) {
+                withContext(Dispatchers.IO) { File(java.net.URI(url)).readBytes() }
+            } else api.publicBytes(url)
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             var sample = 1
@@ -271,6 +348,7 @@ class AdminRepository(private val api: GitHubApi) {
                     put("description", entry.description)
                     put("tags", JSONArray(entry.tags))
                     put("forSale", entry.forSale)
+                    put("disabled", entry.disabled)
                     if (entry.forSale && entry.price != null) {
                         put("price", entry.price)
                         put("currency", entry.currency)
@@ -469,6 +547,7 @@ class AdminRepository(private val api: GitHubApi) {
                 x.optBoolean("forSale", false),
                 if (x.has("price")) x.optDouble("price") else null,
                 x.optString("currency", "USD"),
+                x.optBoolean("disabled", false),
             )
         }
     }

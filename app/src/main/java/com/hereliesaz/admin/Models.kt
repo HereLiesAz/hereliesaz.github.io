@@ -9,6 +9,7 @@ data class PaintingMeta(
     val forSale: Boolean = false,
     val price: Double? = null,
     val currency: String = "USD",
+    val disabled: Boolean = false,
 )
 
 data class ArtworkItem(
@@ -16,9 +17,17 @@ data class ArtworkItem(
     val sourceFilename: String? = null,
     val sourceIsSymlink: Boolean = false,
     val baked: Boolean = false,
+    val sourceBytes: Long? = null,
+    val sourcePath: String? = null,
+    val sourceRevision: String? = null,
+    val sourceBlob: String? = null,
+    val uploaded: Boolean? = null,
+    val live: Boolean? = null,
+    val localPath: String? = null,
+    val remotePresent: Boolean = true,
 )
 
-/** Filter on live Theater Bake manifest membership, not local upload staging. */
+/** The bake manifest is independent of deployment and local staging. */
 enum class BakeStatusFilter { All, Baked, NotBaked }
 
 /** Match one item against an already-resolved live bake status. */
@@ -28,10 +37,49 @@ fun ArtworkItem.matchesBakeStatus(filter: BakeStatusFilter): Boolean = when (fil
     BakeStatusFilter.NotBaked -> !baked
 }
 
+/** Original image measurements; absent metadata remains unknown. */
+data class ArtworkFacts(val width: Int? = null, val height: Int? = null, val date: String? = null) {
+    val ratio: Double? get() = if (width != null && height != null && width > 0 && height > 0) width.toDouble() / height else null
+    val pixels: Long? get() = if (width != null && height != null && width > 0 && height > 0) width.toLong() * height else null
+}
+
+enum class ArtworkSort(val label: String) { Name("name"), Bytes("file size"), Pixels("pixel size"), Date("photo date"), Ratio("aspect ratio") }
+enum class ArtworkShape(val label: String) { All("any shape"), Portrait("portrait"), Square("square"), Landscape("landscape") }
+enum class ArtworkState(val label: String) { All("all"), Live("live"), NotLive("not live"), Staged("staged"), Uploaded("uploaded"), Enabled("enabled"), Disabled("disabled") }
+
+/** Unknown measurements sort last in either direction; ties are deterministic. */
+fun sortArtwork(items: List<ArtworkItem>, facts: Map<String, ArtworkFacts>, sort: ArtworkSort, descending: Boolean): List<ArtworkItem> {
+    fun <T : Comparable<T>> compareKnown(a: T?, b: T?): Int = when {
+        a == null && b == null -> 0
+        a == null -> 1
+        b == null -> -1
+        descending -> b.compareTo(a)
+        else -> a.compareTo(b)
+    }
+    return items.sortedWith { a, b ->
+        val result = when (sort) {
+            ArtworkSort.Name -> compareKnown(a.id.lowercase(), b.id.lowercase())
+            ArtworkSort.Bytes -> compareKnown(a.sourceBytes, b.sourceBytes)
+            ArtworkSort.Pixels -> compareKnown(facts[a.id]?.pixels, facts[b.id]?.pixels)
+            ArtworkSort.Date -> compareKnown(facts[a.id]?.date, facts[b.id]?.date)
+            ArtworkSort.Ratio -> compareKnown(facts[a.id]?.ratio, facts[b.id]?.ratio)
+        }
+        if (result == 0) compareValuesBy(a, b, { it.id.lowercase() }, { it.id }) else result
+    }
+}
+
+/** Square means exactly 1:1. Unknown dimensions never match a specific orientation. */
+fun ArtworkFacts?.matchesShape(shape: ArtworkShape): Boolean = when (shape) {
+    ArtworkShape.All -> true
+    ArtworkShape.Portrait -> this?.ratio?.let { it < 1.0 } == true
+    ArtworkShape.Square -> this?.ratio == 1.0
+    ArtworkShape.Landscape -> this?.ratio?.let { it > 1.0 } == true
+}
+
 /** Returns unique selected source IDs that do not yet have a Theater Bake manifest entry. */
 fun eligibleBakeIds(items: List<ArtworkItem>, selectedIds: Set<String>): List<String> =
     items.asSequence()
-        .filter { it.id in selectedIds && !it.baked && it.sourceFilename != null }
+        .filter { it.id in selectedIds && !it.baked && it.sourceFilename != null && it.localPath == null }
         .map { it.id }
         .distinct()
         .sorted()

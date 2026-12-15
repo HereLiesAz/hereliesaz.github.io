@@ -26,7 +26,7 @@ function DeployNow() {
   );
 }
 
-const BLANK = { title: '', description: '', tags: '', forSale: false, price: '', currency: 'USD' };
+const BLANK = { title: '', description: '', tags: '', forSale: false, price: '', currency: 'USD', disabled: false };
 
 /** Metadata form for one painting id, plus its delete action. Reads/writes
  * public/meta.json as a whole (see data.js) — small enough at this
@@ -51,6 +51,7 @@ export default function PaintingEditor({ id, onClose, onRemoved }) {
         description: entry.description || '',
         tags: Array.isArray(entry.tags) ? entry.tags.join(', ') : '',
         forSale: !!entry.forSale,
+        disabled: entry.disabled === true,
         price: entry.price ?? '',
         currency: entry.currency || 'USD',
       } : BLANK);
@@ -77,6 +78,7 @@ export default function PaintingEditor({ id, onClose, onRemoved }) {
         description: form.description.trim(),
         tags: form.tags.split(',').map(t => t.trim()).filter(Boolean),
         forSale: !!form.forSale,
+        disabled: form.disabled,
         ...(form.forSale && form.price !== '' ? { price: Number(form.price), currency: form.currency.trim().toUpperCase() || 'USD' } : {}),
       };
       await saveMetaEntry(id, entry);
