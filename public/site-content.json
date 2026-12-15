@@ -1,14 +1,14 @@
 {
-  "about": "\"... the visual aesthetic of an inside joke told at a funeral.\"",
+  "about": "\"... the visual aesthetic of an inside joke \ntold at a funeral.\"",
   "menuLinks": [
     {
       "label": "github",
-      "href": "https://github.com/HereLiesAz",
+      "href": "https:\/\/github.com\/HereLiesAz",
       "external": true
     },
     {
       "label": "instagram",
-      "href": "https://instagram.com/hereliesaz",
+      "href": "https:\/\/instagram.com\/hereliesaz",
       "external": true
     },
     {
@@ -18,7 +18,7 @@
     },
     {
       "label": "projects",
-      "href": "/projects",
+      "href": "\/projects",
       "external": false
     }
   ]
