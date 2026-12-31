@@ -59,4 +59,11 @@ Initial native implementation is on draft PR #99. It includes the photos destina
 ## Theater Bake re-verification (2026-12-31)
 
 - [x] After the empty `--pending` queue fix merged, update the inert tracker to trigger the existing narrow push-on-tracker-change dispatch.
-- [ ] Verify the central Theater Bake completes successfully and preserves the seeded `art-data` corpus.
+- [x] Verify central Theater Bake run [#53049581616](https://github.com/HereLiesAz/workflows/actions/runs/53049581616): empty pending queue returned success, validation/no-shrink passed, and deployment completed without changing the existing `art-data` commit.
+
+
+## Results review — Theater Bake no-op fix (2026-12-31)
+
+- PR #104 merged the empty-pending no-op and regression test.
+- PR #105 retriggered the central workflow after the implementation change; central run #53049581616 completed successfully.
+- Existing `art-data` content was retained; no new bake was attempted because the pending queue was empty.
