@@ -39,14 +39,20 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
                     recordedSteps.clear()
                     lastRecordedAt = System.currentTimeMillis()
                     recording = true
+                    appendLog("Started recording $recordingName for $targetPackage")
                 }
                 ACTION_RECORD_STOP -> saveRecording()
                 ACTION_PAUSE -> {
                     paused = !paused
-                    if (paused) handler.removeCallbacksAndMessages(null)
-                    else if (running) executeNext()
+                    if (paused) {
+                        handler.removeCallbacksAndMessages(null)
+                        appendLog("Macro paused")
+                    } else if (running) {
+                        appendLog("Macro resumed")
+                        executeNext()
+                    }
                 }
-                ACTION_STOP -> stopMacro()
+                ACTION_STOP -> stopMacro("stopped by user")
             }
         }
     }
@@ -88,8 +94,12 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
                     delayMs = (now - lastRecordedAt).coerceIn(250L, 10_000L),
                 )
             }
-            recordedSteps += MacroStep(action, value, delayMs = 500L)
-            lastRecordedAt = now
+            if (recordedSteps.size + 2 <= 500) {
+                recordedSteps += MacroStep(action, value, delayMs = 500L)
+                lastRecordedAt = now
+            } else {
+                saveRecording()
+            }
         }
         source.recycle()
     }
@@ -98,14 +108,15 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
         recording = false
         if (recordedSteps.isNotEmpty()) {
             MacroStore(this).save(PhotoMacro(name = recordingName, targetPackage = targetPackage, steps = recordedSteps.toList()))
+            appendLog("Saved macro $recordingName with ${recordedSteps.size} steps")
         }
         recordedSteps.clear()
     }
-    override fun onInterrupt() = stopMacro()
+    override fun onInterrupt() = stopMacro("accessibility interrupted")
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(commands) }
-        stopMacro()
+        stopMacro("service stopped")
         super.onDestroy()
     }
 
@@ -129,12 +140,18 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
                 skipCount = item.optInt("skipCount", 1).coerceIn(0, 500),
             )
         }
-        if (validateMacroSteps(steps) != null) return
+        val validationError = validateMacroSteps(steps)
+        if (validationError != null) {
+            appendLog("Rejected macro: $validationError")
+            steps = emptyList()
+            return
+        }
         stepIndex = 0
         executedSteps = 0
         loopFrames.clear()
         paused = false
         running = true
+        appendLog("Started macro for $targetPackage (${steps.size} steps)")
         handler.postDelayed({ executeNext() }, 2_000L)
     }
 
@@ -142,11 +159,11 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
         if (!running || paused) return
         executedSteps++
         if (executedSteps > 10_000) {
-            stopMacro()
+            stopMacro("10,000-step safety limit reached")
             return
         }
         if (stepIndex >= steps.size) {
-            stopMacro()
+            stopMacro("completed")
             return
         }
         val step = steps[stepIndex++]
@@ -156,7 +173,7 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
         if (step.action !in setOf(MacroAction.Wait, MacroAction.Back) &&
             currentPackage != targetPackage
         ) {
-            stopMacro()
+            stopMacro("foreground app changed")
             return
         }
         when (step.action) {
@@ -181,7 +198,7 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
                 val gesture = GestureDescription.Builder()
                     .addStroke(GestureDescription.StrokeDescription(path, 0, duration))
                     .build()
-                if (dispatchGesture(gesture, null, null)) scheduleNext(duration + step.delayMs) else stopMacro()
+                if (dispatchGesture(gesture, null, null)) scheduleNext(duration + step.delayMs) else stopMacro("gesture dispatch failed")
             }
             MacroAction.IfTextExists, MacroAction.IfTextMissing -> {
                 val exists = textExists(step.value)
@@ -196,7 +213,7 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
             MacroAction.LoopEnd -> {
                 val frame = loopFrames.lastOrNull()
                 if (frame == null) {
-                    stopMacro()
+                    stopMacro("invalid loop state")
                 } else if (frame.remaining > 1) {
                     frame.remaining--
                     stepIndex = frame.startIndex
@@ -235,7 +252,7 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
         nodes.forEach { it.recycle() }
         if (root != null && nodes.none { it === root }) root.recycle()
         if (!clicked) {
-            stopMacro()
+            stopMacro("could not find accessibility target: $value")
             return
         }
         scheduleNext(delayMs)
@@ -261,7 +278,12 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
         handler.postDelayed({ if (!paused) executeNext() }, delayMs.coerceIn(0L, 30_000L))
     }
 
-    private fun stopMacro() {
+    private fun appendLog(message: String) {
+        runCatching { MacroStore(this).appendLog(message) }
+    }
+
+    private fun stopMacro(reason: String = "stopped") {
+        if (running) appendLog("Macro $reason")
         running = false
         paused = false
         recording = false
