@@ -1250,9 +1250,9 @@ private fun formatBytes(bytes: Long): String =
                 googleBusy = true
                 var exported = 0
                 try {
-                    withContext(Dispatchers.IO) {
-                        sourceFiles.forEachIndexed { index, file ->
-                            googleStatus = "Exporting ${index + 1} of ${sourceFiles.size}: ${file.name}"
+                    sourceFiles.forEachIndexed { index, file ->
+                        googleStatus = "Exporting ${index + 1} of ${sourceFiles.size}: ${file.name}"
+                        withContext(Dispatchers.IO) {
                             val mime = java.net.URLConnection.guessContentTypeFromName(file.name) ?: "application/octet-stream"
                             val destination = android.provider.DocumentsContract.createDocument(
                                 context.contentResolver,
@@ -1270,8 +1270,8 @@ private fun formatBytes(bytes: Long): String =
                                 runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, destination) }
                                 throw error
                             }
-                            exported++
                         }
+                        exported++
                     }
                     googleStatus = "Exported ${exported} file(s) to the selected folder."
                 } catch (error: Exception) {
