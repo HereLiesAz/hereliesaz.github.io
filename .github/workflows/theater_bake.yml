@@ -1,7 +1,6 @@
 # central-source-path: .github/workflows/theater_bake.yml
 # central-source-sha256: e45843dd83ceec9c81cdeb67f774f9c0f4dc45b56fd366fcfbae6fcef6ab8b73
 # This file intentionally contains no repository secrets.
-# Re-dispatch after the empty --pending queue was fixed in scripts/theater_baker.py.
 # central-run-tracker: HereLiesAz/workflows
 name: Theater Bake
 on:
