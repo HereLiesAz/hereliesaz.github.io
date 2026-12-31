@@ -26,6 +26,7 @@ class PhotoMacroOverlayService : Service() {
         }
         val header = TextView(this).apply {
             text = "PHOTO MACRO  ·  DRAG"
+            isClickable = true
             setTextColor(0xFFF4F0E6.toInt())
             setPadding(12, 10, 12, 10)
             setOnTouchListener { view, event ->
