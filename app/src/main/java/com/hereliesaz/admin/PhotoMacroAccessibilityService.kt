@@ -26,7 +26,10 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 ACTION_RUN -> startMacro(intent)
-                ACTION_PAUSE -> paused = !paused
+                ACTION_PAUSE -> {
+                    paused = !paused
+                    if (!paused && running) executeNext()
+                }
                 ACTION_STOP -> stopMacro()
             }
         }
@@ -117,7 +120,7 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
         val clickable = if (node?.isClickable == true) node else node?.parent
         val clicked = clickable?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
         nodes.forEach { it.recycle() }
-        root?.recycle()
+        if (root != null && nodes.none { it === root }) root.recycle()
         if (!clicked) {
             stopMacro()
             return
