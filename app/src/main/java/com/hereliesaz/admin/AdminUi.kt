@@ -1142,6 +1142,7 @@ private fun formatBytes(bytes: Long): String =
     var similarPairs by remember { mutableStateOf<List<SimilarPair>>(emptyList()) }
     var burstGroups by remember { mutableStateOf<List<BurstGroup>>(emptyList()) }
     var macros by remember { mutableStateOf(MacroStore(context).all()) }
+    var macroLogs by remember { mutableStateOf(MacroStore(context).recentLogs()) }
     var sort by remember { mutableStateOf(MediaSort.Newest) }
     var mediaSearch by remember { mutableStateOf("") }
     var cameraFilter by remember { mutableStateOf("") }
@@ -1557,6 +1558,7 @@ private fun formatBytes(bytes: Long): String =
             OutlinedButton(onClick = {
                 context.sendBroadcast(Intent(PhotoMacroAccessibilityService.ACTION_RECORD_STOP).setPackage(context.packageName))
                 macros = MacroStore(context).all()
+                macroLogs = MacroStore(context).recentLogs()
                 status = "Recording stopped. Captured semantic actions were saved."
             }) { Text("stop + save") }
         }
@@ -1622,7 +1624,8 @@ private fun formatBytes(bytes: Long): String =
                             Intent(PhotoMacroAccessibilityService.ACTION_RUN)
                                 .setPackage(context.packageName)
                                 .putExtra(PhotoMacroAccessibilityService.EXTRA_STEPS, steps.toString())
-                                .putExtra(PhotoMacroAccessibilityService.EXTRA_TARGET, macro.targetPackage),
+                                .putExtra(PhotoMacroAccessibilityService.EXTRA_TARGET, macro.targetPackage)
+                                .putExtra(PhotoMacroAccessibilityService.EXTRA_NAME, macro.name),
                         )
                         if (Build.VERSION.SDK_INT >= 23 && Settings.canDrawOverlays(context)) {
                             context.startService(Intent(context, PhotoMacroOverlayService::class.java))
@@ -1643,6 +1646,13 @@ private fun formatBytes(bytes: Long): String =
                     }) { Text("delete") }
                 }
             }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Execution log", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            TextButton(onClick = { macroLogs = MacroStore(context).recentLogs() }) { Text("refresh") }
+        }
+        macroLogs.take(20).forEach { entry ->
+            Text(entry, color = Ink.copy(alpha = 0.58f))
         }
         Text(
             "Macros stop if the foreground package changes or a requested accessibility target cannot be found. Destructive actions are deliberately not built in. Coordinate taps, long presses, swipes, conditional branches and bounded loops are supported by the macro editor.",
