@@ -55,7 +55,7 @@ class PhotoLibrary(private val resolver: ContentResolver) {
         )?.use { cursor ->
             while (cursor.moveToNext()) {
                 val id = cursor.long(MediaStore.MediaColumns._ID) ?: continue
-                val taken = cursor.long(MediaStore.MediaColumns.DATE_TAKEN)
+                val taken = cursor.long(MediaStore.MediaColumns.DATE_TAKEN)?.takeIf { it > 0L }
                 output += LocalMedia(
                     id = id,
                     uri = ContentUris.withAppendedId(collection, id),
@@ -115,8 +115,6 @@ fun sortLocalMedia(items: List<LocalMedia>, sort: MediaSort, descending: Boolean
         MediaSort.Name -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }
         MediaSort.Resolution -> compareBy { (it.width ?: 0).toLong() * (it.height ?: 0).toLong() }
     }
-    val ordered = if (sort == MediaSort.Oldest || sort == MediaSort.Smallest) items.sortedWith(comparator)
-    else if (descending) items.sortedWith(comparator.reversed()) else items.sortedWith(comparator)
     return ordered.sortedWith(compareBy<LocalMedia> { sortValueKnown(it, sort) == 0L }.thenComparator { a, b ->
         val primary = if (sort == MediaSort.Oldest || sort == MediaSort.Smallest) comparator.compare(a, b)
             else if (descending) comparator.reversed().compare(a, b) else comparator.compare(a, b)
