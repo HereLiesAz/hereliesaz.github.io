@@ -24,6 +24,7 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
     private var targetPackage = "com.google.android.apps.photos"
     private var recording = false
     private var recordingName = "Recorded macro"
+    private var activeMacroName = "Macro"
     private val recordedSteps = mutableListOf<MacroStep>()
     private var lastRecordedAt = 0L
     private data class LoopFrame(val startIndex: Int, var remaining: Int)
@@ -121,10 +122,13 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
     }
 
     private fun startMacro(intent: Intent) {
+        if (recording) saveRecording()
+        stopMacro("replaced by another macro")
         val raw = intent.getStringExtra(EXTRA_STEPS) ?: return
         targetPackage = intent.getStringExtra(EXTRA_TARGET).orEmpty().ifBlank { "com.google.android.apps.photos" }
+        activeMacroName = intent.getStringExtra(EXTRA_NAME).orEmpty().ifBlank { "Macro" }
         val array = runCatching { JSONArray(raw) }.getOrNull() ?: return
-        steps = (0 until array.length()).mapNotNull { index ->
+        val parsedSteps = (0 until array.length()).mapNotNull { index ->
             val item = array.optJSONObject(index) ?: return@mapNotNull null
             val action = runCatching { MacroAction.valueOf(item.optString("action")) }.getOrNull()
                 ?: return@mapNotNull null
@@ -140,18 +144,18 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
                 skipCount = item.optInt("skipCount", 1).coerceIn(0, 500),
             )
         }
-        val validationError = validateMacroSteps(steps)
+        val validationError = validateMacroSteps(parsedSteps)
         if (validationError != null) {
             appendLog("Rejected macro: $validationError")
-            steps = emptyList()
             return
         }
+        steps = parsedSteps
         stepIndex = 0
         executedSteps = 0
         loopFrames.clear()
         paused = false
         running = true
-        appendLog("Started macro for $targetPackage (${steps.size} steps)")
+        appendLog("Started $activeMacroName for $targetPackage (${steps.size} steps)")
         handler.postDelayed({ executeNext() }, 2_000L)
     }
 
@@ -170,9 +174,7 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
         val activeRoot = rootInActiveWindow
         val currentPackage = activeRoot?.packageName?.toString()
         activeRoot?.recycle()
-        if (step.action !in setOf(MacroAction.Wait, MacroAction.Back) &&
-            currentPackage != targetPackage
-        ) {
+        if (currentPackage != targetPackage) {
             stopMacro("foreground app changed")
             return
         }
@@ -283,7 +285,7 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
     }
 
     private fun stopMacro(reason: String = "stopped") {
-        if (running) appendLog("Macro $reason")
+        if (running) appendLog("$activeMacroName: $reason")
         running = false
         paused = false
         recording = false
