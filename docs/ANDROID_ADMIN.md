@@ -81,7 +81,7 @@ chmod +x gradlew
 ./gradlew assembleDebug
 ~~~
 
-The wrapper pins Gradle 9.7.1 (`gradle/wrapper/gradle-wrapper.properties`). No workflow builds the app: the Android CI and release workflows that once did are retired, so build and test locally.
+The wrapper pins Gradle 9.7.1 (`gradle/wrapper/gradle-wrapper.properties`). The repository's `android-verify.yml` workflow runs `testDebugUnitTest` and `assembleDebug` with JDK 21 on pull requests and relevant pushes, then runs `npm run verify`. You can run the same checks locally:
 
 ## Releases and self-updates
 
