@@ -47,3 +47,10 @@ Initial native implementation is on draft PR #99. It includes the photos destina
 
 - [x] Root cause identified from the failed Android CI log: `scripts/test_validate_output.py` imports Pillow, but `.github/workflows/android-verify.yml` ran `npm run verify` without installing `scripts/verification-requirements.txt`. The deploy workflow already installs that file.
 - [ ] Confirm the corrected Android verification workflow passes end-to-end, including Python unit tests.
+
+
+## Theater Bake empty pending queue (2026-12-31)
+
+- [x] Treat `--pending` with zero eligible images as a successful no-op, preserving seeded art-data for graph rebuild and validation.
+- [x] Add a regression test proving an empty pending queue returns success without invoking the baker.
+- [ ] Verify the central Theater Bake workflow on this branch and confirm it does not publish a shrunken corpus.

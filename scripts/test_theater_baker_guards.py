@@ -108,6 +108,15 @@ class Pending(unittest.TestCase):
         self.assertEqual(self.run_main("--pending", "--all"), 2)
         self.assertEqual(self.baked, [])
 
+    def test_no_pending_images_is_a_successful_noop(self):
+        original = tb.is_pending
+        tb.is_pending = lambda _image, _out_dir: False
+        try:
+            self.assertEqual(self.run_main("--pending"), 0)
+        finally:
+            tb.is_pending = original
+        self.assertEqual(self.baked, [])
+
 
 class LocalDepth(unittest.TestCase):
     def test_one_bad_image_does_not_disable_local_depth(self):
