@@ -29,6 +29,8 @@ data class PickedGoogleMedia(
 
 data class DownloadedGoogleMedia(val media: PickedGoogleMedia, val file: File)
 
+data class GooglePickerMediaPage(val items: List<PickedGoogleMedia>, val nextPageToken: String?)
+
 class GooglePhotosPickerClient(
     private val accessToken: String,
     private val privateFilesDir: File,
@@ -41,38 +43,52 @@ class GooglePhotosPickerClient(
     fun getSession(sessionId: String): GooglePickerSession =
         request("GET", "$API_ROOT/sessions/${pathSegment(sessionId)}").toSession()
 
-    fun listMediaItems(sessionId: String): List<PickedGoogleMedia> {
-        val result = mutableListOf<PickedGoogleMedia>()
-        var pageToken: String? = null
-        do {
-            val query = buildString {
-                append("?sessionId=").append(queryValue(sessionId))
-                append("&pageSize=100")
-                pageToken?.let { append("&pageToken=").append(queryValue(it)) }
-            }
-            val response = request("GET", "$API_ROOT/mediaItems$query")
-            val items = response.optJSONArray("mediaItems")
+    fun listMediaItemsPage(sessionId: String, pageToken: String? = null): GooglePickerMediaPage {
+        val query = buildString {
+            append("?sessionId=").append(queryValue(sessionId))
+            append("&pageSize=100")
+            pageToken?.let { append("&pageToken=").append(queryValue(it)) }
+        }
+        val response = request("GET", "$API_ROOT/mediaItems$query")
+        val items = response.optJSONArray("mediaItems")
+        val result = buildList {
             if (items != null) {
                 for (index in 0 until items.length()) {
                     val item = items.optJSONObject(index) ?: continue
                     val mediaFile = item.optJSONObject("mediaFile") ?: continue
                     val metadata = mediaFile.optJSONObject("mediaFileMetadata")
                     val videoMetadata = metadata?.optJSONObject("videoMetadata")
-                    result += PickedGoogleMedia(
-                        id = item.optString("id"),
+                    val id = item.optString("id").takeIf { it.isNotBlank() } ?: continue
+                    val baseUrl = mediaFile.optString("baseUrl").takeIf { it.isNotBlank() } ?: continue
+                    add(PickedGoogleMedia(
+                        id = id,
                         filename = mediaFile.optString("filename", "google-photo"),
                         mimeType = mediaFile.optString("mimeType", "application/octet-stream"),
-                        baseUrl = mediaFile.optString("baseUrl"),
+                        baseUrl = baseUrl,
                         createTime = item.optString("createTime").takeIf { it.isNotBlank() },
                         width = metadata?.optInt("width")?.takeIf { it > 0 },
                         height = metadata?.optInt("height")?.takeIf { it > 0 },
                         videoReady = !mediaFile.optString("mimeType").startsWith("video/") ||
                             videoMetadata?.optString("processingStatus") == "READY",
-                    )
+                    ))
                 }
             }
-            pageToken = response.optString("nextPageToken").takeIf { it.isNotBlank() }
-        } while (pageToken != null)
+        }
+        return GooglePickerMediaPage(
+            items = result,
+            nextPageToken = response.optString("nextPageToken").takeIf { it.isNotBlank() },
+        )
+    }
+
+    /** Compatibility helper. Large imports should consume listMediaItemsPage incrementally. */
+    fun listMediaItems(sessionId: String): List<PickedGoogleMedia> {
+        val result = mutableListOf<PickedGoogleMedia>()
+        var token: String? = null
+        do {
+            val page = listMediaItemsPage(sessionId, token)
+            result += page.items
+            token = page.nextPageToken
+        } while (token != null)
         return result
     }
 
