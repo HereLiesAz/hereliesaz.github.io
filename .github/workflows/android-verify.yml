@@ -40,6 +40,9 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -68,3 +71,9 @@ jobs:
         run: |
           npm ci
           npm run verify
+
+      - name: Report CI result to central dashboard
+        if: always()
+        uses: HereLiesAz/workflows/.github/actions/ci-report@cf53843a41468e943eaee3cc49a6508766f94353
+        with:
+          summary: "Android unit tests, debug build, and repository invariants"
