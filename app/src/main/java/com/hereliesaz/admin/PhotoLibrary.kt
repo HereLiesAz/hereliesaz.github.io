@@ -28,9 +28,9 @@ enum class MediaSort { Newest, Oldest, Largest, Smallest, Name, Resolution }
 data class DuplicateGroup(val sha256: String, val items: List<LocalMedia>)
 
 class PhotoLibrary(private val resolver: ContentResolver) {
-    fun scan(includeVideos: Boolean = true): List<LocalMedia> {
+    fun scan(includeImages: Boolean = true, includeVideos: Boolean = true): List<LocalMedia> {
         val result = mutableListOf<LocalMedia>()
-        runCatching { query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, PhotoKind.Image, result) }
+        if (includeImages) runCatching { query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, PhotoKind.Image, result) }
         if (includeVideos) runCatching { query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, PhotoKind.Video, result) }
         return result
     }
