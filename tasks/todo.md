@@ -35,8 +35,15 @@ Google Photos API boundary: Picker sessions expose only items explicitly selecte
 - [x] Add unit tests for macro action modeling, loop/conditional validation, exact-hash grouping, and perceptual Hamming distance. Sorting/filtering and Picker response tests remain.
 - [x] Update `docs/ANDROID_ADMIN.md` with permissions, OAuth setup, API limitations, macro safety, and build instructions.
 - [ ] Add focused tests for Picker page parsing and import resume/error paths; inspect pagination edge cases.
-- [ ] Run `./gradlew testDebugUnitTest`, `./gradlew assembleDebug`, and `npm run verify`; inspect the full diff against `main`. This environment has GitHub repository access but no local Android SDK/Gradle runtime, and the repository's Android CI workflow must be checked before relying on remote verification.
+- [x] Fix Android verification workflow dependency setup: install the pinned `scripts/verification-requirements.txt` before `npm run verify`, matching the deploy workflow.
+- [ ] Re-run Android unit tests, debug build, and `npm run verify` in CI; inspect the full diff against `main`.
 
 ## Results review
 
 Initial native implementation is on draft PR #99. It includes the photos destination, MediaStore/EXIF scanner, SHA-256 and perceptual duplicate candidates, burst grouping, combined filters, Google Photos Picker OAuth/session/download client, SAF batch export, accessibility macro editor/recorder/player, overlay pause/stop controls, and execution logs. The first CI attempt exposed a pre-existing Compose shape type error; the theme now uses zero-radius RoundedCornerShape values. Verification of the current head is queued. Known incomplete scope: Picker API error-path coverage, multi-session batch orchestration, and physical-device testing are still required. Incremental page processing has since been added; automated verification remains pending.
+
+
+## Verification workflow follow-up
+
+- [x] Root cause identified from the failed Android CI log: `scripts/test_validate_output.py` imports Pillow, but `.github/workflows/android-verify.yml` ran `npm run verify` without installing `scripts/verification-requirements.txt`. The deploy workflow already installs that file.
+- [ ] Confirm the corrected Android verification workflow passes end-to-end, including Python unit tests.
