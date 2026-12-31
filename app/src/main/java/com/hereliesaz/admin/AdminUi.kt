@@ -1146,6 +1146,20 @@ private fun formatBytes(bytes: Long): String =
     var targetText by remember { mutableStateOf("com.google.android.apps.photos") }
     var actionText by remember { mutableStateOf("More options") }
     var delayText by remember { mutableStateOf("700") }
+    var repeatText by remember { mutableStateOf("3") }
+    var skipText by remember { mutableStateOf("1") }
+    var xText by remember { mutableStateOf("500") }
+    var yText by remember { mutableStateOf("800") }
+    var x2Text by remember { mutableStateOf("500") }
+    var y2Text by remember { mutableStateOf("300") }
+    var selectedAction by remember { mutableStateOf(MacroAction.TapText) }
+    var editorSteps by remember { mutableStateOf<List<MacroStep>>(emptyList()) }
+    val macroActions = listOf(
+        MacroAction.TapText, MacroAction.TapDescription, MacroAction.TapViewId,
+        MacroAction.TapCoordinates, MacroAction.SwipeCoordinates, MacroAction.LongPressCoordinates,
+        MacroAction.Back, MacroAction.Wait, MacroAction.IfTextExists, MacroAction.IfTextMissing,
+        MacroAction.LoopStart, MacroAction.LoopEnd,
+    )
 
     val mediaPermissions = remember {
         if (Build.VERSION.SDK_INT >= 34) arrayOf(
@@ -1415,6 +1429,54 @@ private fun formatBytes(bytes: Long): String =
         OutlinedTextField(targetText, { targetText = it }, label = { Text("target package") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(actionText, { actionText = it }, label = { Text("accessibility text to tap") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(delayText, { delayText = it }, label = { Text("delay after action (ms)") }, modifier = Modifier.fillMaxWidth())
+        Text("step action")
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            macroActions.forEach { action ->
+                FilterChip(
+                    selected = selectedAction == action,
+                    onClick = { selectedAction = action },
+                    label = { Text(action.name.lowercase()) },
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(repeatText, { repeatText = it }, label = { Text("loop count") }, modifier = Modifier.weight(1f))
+            OutlinedTextField(skipText, { skipText = it }, label = { Text("conditional skip steps") }, modifier = Modifier.weight(1f))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(xText, { xText = it }, label = { Text("x") }, modifier = Modifier.weight(1f))
+            OutlinedTextField(yText, { yText = it }, label = { Text("y") }, modifier = Modifier.weight(1f))
+            OutlinedTextField(x2Text, { x2Text = it }, label = { Text("x2") }, modifier = Modifier.weight(1f))
+            OutlinedTextField(y2Text, { y2Text = it }, label = { Text("y2") }, modifier = Modifier.weight(1f))
+        }
+        OutlinedButton(
+            onClick = {
+                val step = MacroStep(
+                    action = selectedAction,
+                    value = if (selectedAction in setOf(
+                        MacroAction.TapText, MacroAction.TapDescription, MacroAction.TapViewId,
+                        MacroAction.IfTextExists, MacroAction.IfTextMissing,
+                    )) actionText.trim() else "",
+                    x = xText.toFloatOrNull() ?: Float.NaN,
+                    y = yText.toFloatOrNull() ?: Float.NaN,
+                    x2 = x2Text.toFloatOrNull() ?: Float.NaN,
+                    y2 = y2Text.toFloatOrNull() ?: Float.NaN,
+                    delayMs = delayText.toLongOrNull()?.coerceIn(0L, 30_000L) ?: 700L,
+                    repeatCount = repeatText.toIntOrNull()?.coerceIn(1, 100) ?: 1,
+                    skipCount = skipText.toIntOrNull()?.coerceIn(0, 500) ?: 1,
+                )
+                editorSteps = editorSteps + step
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("add selected step") }
+        editorSteps.forEachIndexed { index, step ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("${index + 1}. ${step.action.name.lowercase()} ${step.value}".trim(), Modifier.weight(1f))
+                TextButton(onClick = { editorSteps = editorSteps.toMutableList().also { it.removeAt(index) } }) {
+                    Text("remove")
+                }
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = {
                 context.sendBroadcast(
@@ -1433,13 +1495,21 @@ private fun formatBytes(bytes: Long): String =
         }
         Button(
             onClick = {
-                val step = MacroStep(MacroAction.TapText, actionText.trim(), delayMs = delayText.toLongOrNull()?.coerceIn(0L, 30_000L) ?: 700L)
-                val macro = PhotoMacro(name = macroName.trim().ifBlank { "Untitled macro" }, targetPackage = targetText.trim(), steps = listOf(step))
-                MacroStore(context).save(macro)
-                macros = MacroStore(context).all()
-                status = "Saved macro: ${macro.name}"
+                val steps = editorSteps.ifEmpty {
+                    listOf(MacroStep(MacroAction.TapText, actionText.trim(), delayMs = delayText.toLongOrNull()?.coerceIn(0L, 30_000L) ?: 700L))
+                }
+                val problem = validateMacroSteps(steps)
+                if (problem != null) {
+                    status = problem
+                } else {
+                    val macro = PhotoMacro(name = macroName.trim().ifBlank { "Untitled macro" }, targetPackage = targetText.trim(), steps = steps)
+                    MacroStore(context).save(macro)
+                    macros = MacroStore(context).all()
+                    editorSteps = emptyList()
+                    status = "Saved macro: ${macro.name}"
+                }
             },
-            enabled = actionText.isNotBlank() && targetText.isNotBlank(),
+            enabled = targetText.isNotBlank(),
         ) { Text("save macro") }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1469,7 +1539,11 @@ private fun formatBytes(bytes: Long): String =
                                     put("value", step.value)
                                     put("x", step.x.toDouble())
                                     put("y", step.y.toDouble())
+                                    put("x2", step.x2.toDouble())
+                                    put("y2", step.y2.toDouble())
                                     put("delayMs", step.delayMs)
+                                    put("repeatCount", step.repeatCount)
+                                    put("skipCount", step.skipCount)
                                 })
                             }
                         }
