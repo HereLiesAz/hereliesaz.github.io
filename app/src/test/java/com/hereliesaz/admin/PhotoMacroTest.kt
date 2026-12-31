@@ -1,6 +1,8 @@
 package com.hereliesaz.admin
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PhotoMacroTest {
@@ -17,6 +19,21 @@ class PhotoMacroTest {
         assertEquals(MacroAction.TapCoordinates, macro.steps.last().action)
         assertEquals(120f, macro.steps.last().x)
         assertEquals("com.google.android.apps.photos", macro.targetPackage)
+    }
+
+    @Test fun nestedLoopAndConditionalMacroStepsValidate() {
+        assertNull(
+            validateMacroSteps(
+                listOf(
+                    MacroStep(MacroAction.LoopStart, repeatCount = 3),
+                    MacroStep(MacroAction.IfTextExists, "Done", skipCount = 1),
+                    MacroStep(MacroAction.TapText, "Next"),
+                    MacroStep(MacroAction.LoopEnd),
+                ),
+            ),
+        )
+        assertNotNull(validateMacroSteps(listOf(MacroStep(MacroAction.LoopStart), MacroStep(MacroAction.TapText, "Next"))))
+        assertNotNull(validateMacroSteps(listOf(MacroStep(MacroAction.IfTextExists, "Done", skipCount = 1), MacroStep(MacroAction.LoopStart), MacroStep(MacroAction.LoopEnd))))
     }
 
     @Test fun exactDuplicateGroupsRequireMatchingHashes() {
