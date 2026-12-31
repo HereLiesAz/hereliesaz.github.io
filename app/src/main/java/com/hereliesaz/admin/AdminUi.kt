@@ -1142,11 +1142,14 @@ private fun formatBytes(bytes: Long): String =
     var delayText by remember { mutableStateOf("700") }
 
     val mediaPermissions = remember {
-        buildList {
-            add(Manifest.permission.READ_MEDIA_IMAGES)
-            add(Manifest.permission.READ_MEDIA_VIDEO)
-            if (Build.VERSION.SDK_INT >= 34) add(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
-        }.toTypedArray()
+        if (Build.VERSION.SDK_INT >= 34) arrayOf(
+            Manifest.permission.READ_MEDIA_IMAGES,
+            Manifest.permission.READ_MEDIA_VIDEO,
+            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+        ) else if (Build.VERSION.SDK_INT >= 33) arrayOf(
+            Manifest.permission.READ_MEDIA_IMAGES,
+            Manifest.permission.READ_MEDIA_VIDEO,
+        ) else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
     }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -1157,9 +1160,13 @@ private fun formatBytes(bytes: Long): String =
     }
 
     fun scan(hashFiles: Boolean) {
-        val imageGranted = context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
-            (Build.VERSION.SDK_INT >= 34 && context.checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED)
-        val videoGranted = context.checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
+        val imageGranted = if (Build.VERSION.SDK_INT >= 33) {
+            context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
+                (Build.VERSION.SDK_INT >= 34 && context.checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED)
+        } else context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        val videoGranted = if (Build.VERSION.SDK_INT >= 33) {
+            context.checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
+        } else imageGranted
         if (!imageGranted && !videoGranted) {
             permissionLauncher.launch(mediaPermissions)
             return
@@ -1240,6 +1247,22 @@ private fun formatBytes(bytes: Long): String =
         OutlinedTextField(targetText, { targetText = it }, label = { Text("target package") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(actionText, { actionText = it }, label = { Text("accessibility text to tap") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(delayText, { delayText = it }, label = { Text("delay after action (ms)") }, modifier = Modifier.fillMaxWidth())
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = {
+                context.sendBroadcast(
+                    Intent(PhotoMacroAccessibilityService.ACTION_RECORD_START)
+                        .setPackage(context.packageName)
+                        .putExtra(PhotoMacroAccessibilityService.EXTRA_NAME, macroName)
+                        .putExtra(PhotoMacroAccessibilityService.EXTRA_TARGET, targetText),
+                )
+                status = "Recording clicks in " + targetText + ". Switch to that app, interact, then return here to stop and save."
+            }) { Text("start recording") }
+            OutlinedButton(onClick = {
+                context.sendBroadcast(Intent(PhotoMacroAccessibilityService.ACTION_RECORD_STOP).setPackage(context.packageName))
+                macros = MacroStore(context).all()
+                status = "Recording stopped. Captured semantic actions were saved."
+            }) { Text("stop + save") }
+        }
         Button(
             onClick = {
                 val step = MacroStep(MacroAction.TapText, actionText.trim(), delayMs = delayText.toLongOrNull()?.coerceIn(0L, 30_000L) ?: 700L)
