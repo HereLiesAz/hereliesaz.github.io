@@ -58,7 +58,7 @@ The app uses Google Identity Services' Android AuthorizationClient to request on
 Google Cloud setup is required before this feature can authorize:
 1. Create or select a Google Cloud project and enable the **Google Photos Picker API**.
 2. Configure the OAuth consent screen. Add your Google account as a test user while the app is in testing mode.
-3. Create an **Android OAuth client** for package com.hereliesaz.admin, registering the SHA-1 certificate fingerprints used to sign the installed APK (debug and release keys differ).
+3. Run ./gradlew signingReport to obtain the debug SHA-1 fingerprint. Create an **Android OAuth client** for package com.hereliesaz.admin and register the SHA-1 certificate fingerprints used to sign the installed APK (debug and release keys differ).
 4. Install a build signed by one of those registered certificates and use **connect + import from Google Photos** in the photos destination.
 
 The Picker API does **not** enumerate the entire account. It only returns items explicitly selected in the Google Photos picker. Picker media download URLs expire after 60 minutes, so the app downloads them immediately into app-private files/google-photos storage. Google documents image downloads with the =d parameter (which omits location metadata) and video downloads with the =dv parameter (a high-quality transcoded video). Those semantics mean the API cannot promise bit-for-bit originals or preservation of GPS metadata. See [Google Picker API authorization](https://developers.google.com/photos/overview/authorization), [session lifecycle](https://developers.google.com/photos/picker/guides/sessions), and [media download parameters](https://developers.google.com/photos/picker/guides/media-items).
