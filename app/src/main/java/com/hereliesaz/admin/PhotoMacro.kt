@@ -48,6 +48,21 @@ class MacroStore(context: Context) {
         prefs.edit().putString("macros", array.toString()).apply()
     }
 
+    fun appendLog(message: String) {
+        val entries = runCatching { JSONArray(prefs.getString("logs", "[]")) }.getOrDefault(JSONArray())
+        entries.put(JSONObject().put("at", System.currentTimeMillis()).put("message", message.take(240)))
+        while (entries.length() > 100) entries.remove(0)
+        prefs.edit().putString("logs", entries.toString()).apply()
+    }
+
+    fun recentLogs(limit: Int = 30): List<String> = runCatching {
+        val entries = JSONArray(prefs.getString("logs", "[]"))
+        (maxOf(0, entries.length() - limit) until entries.length()).map { index ->
+            val entry = entries.getJSONObject(index)
+            "${entry.optLong("at")}: ${entry.optString("message")}"
+        }.reversed()
+    }.getOrDefault(emptyList())
+
     private fun encode(macro: PhotoMacro) = JSONObject().apply {
         put("id", macro.id)
         put("name", macro.name)
