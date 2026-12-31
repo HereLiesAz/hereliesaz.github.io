@@ -1399,7 +1399,7 @@ private fun formatBytes(bytes: Long): String =
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { scan(false) }, enabled = !busy) { Text("scan device") }
-            OutlinedButton(onClick = { scan(true) }, enabled = !busy) { Text("scan + hash") }
+            OutlinedButton(onClick = { scan(true) }, enabled = !busy) { Text("scan + hash + similarity") }
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Ink)
         StatusText(status)
