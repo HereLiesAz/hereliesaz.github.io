@@ -38,7 +38,7 @@ class PhotoMacroTest {
 
     @Test fun perceptualDistanceCountsChangedBits() {
         assertEquals(0, perceptualDistance(0L, 0L))
-        assertEquals(3, perceptualDistance(0b1011L, 0b0100L))
+        assertEquals(4, perceptualDistance(0b1011L, 0b0100L))
     }
 
     @Test fun exactDuplicateGroupsRequireMatchingHashes() {
