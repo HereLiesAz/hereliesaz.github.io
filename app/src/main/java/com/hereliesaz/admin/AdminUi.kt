@@ -1233,6 +1233,56 @@ private fun formatBytes(bytes: Long): String =
         }
     }
 
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { treeUri ->
+        if (treeUri != null) {
+            context.contentResolver.takePersistableUriPermission(
+                treeUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+            scope.launch {
+                val sourceFiles = java.io.File(context.filesDir, "google-photos").listFiles()?.filter { it.isFile }.orEmpty()
+                if (sourceFiles.isEmpty()) {
+                    googleStatus = "There are no imported Google Photos files to export."
+                    return@launch
+                }
+                googleBusy = true
+                var exported = 0
+                try {
+                    withContext(Dispatchers.IO) {
+                        sourceFiles.forEachIndexed { index, file ->
+                            googleStatus = "Exporting ${index + 1} of ${sourceFiles.size}: ${file.name}"
+                            val mime = java.net.URLConnection.guessContentTypeFromName(file.name) ?: "application/octet-stream"
+                            val destination = android.provider.DocumentsContract.createDocument(
+                                context.contentResolver,
+                                treeUri,
+                                mime,
+                                file.name,
+                            ) ?: throw IllegalStateException("Could not create ${file.name} in the selected folder.")
+                            try {
+                                file.inputStream().use { input ->
+                                    context.contentResolver.openOutputStream(destination, "w")?.use { output ->
+                                        input.copyTo(output, 64 * 1024)
+                                    } ?: throw IllegalStateException("Could not write ${file.name}.")
+                                }
+                            } catch (error: Exception) {
+                                runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, destination) }
+                                throw error
+                            }
+                            exported++
+                        }
+                    }
+                    googleStatus = "Exported ${exported} file(s) to the selected folder."
+                } catch (error: Exception) {
+                    googleStatus = "Export stopped after ${exported} file(s): ${error.message ?: "unknown error"}"
+                } finally {
+                    googleBusy = false
+                }
+            }
+        }
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { results ->
@@ -1314,6 +1364,11 @@ private fun formatBytes(bytes: Long): String =
         if (googleDownloads.isNotEmpty()) {
             Text("Imported files", style = MaterialTheme.typography.titleMedium)
             googleDownloads.forEach { name -> Text(name, color = Ink.copy(alpha = 0.72f)) }
+            OutlinedButton(
+                onClick = { exportLauncher.launch(null) },
+                enabled = !googleBusy,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("export imported files to folder") }
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
