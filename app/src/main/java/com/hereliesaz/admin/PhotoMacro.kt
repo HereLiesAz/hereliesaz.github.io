@@ -112,6 +112,11 @@ fun validateMacroSteps(steps: List<MacroStep>): String? {
                 MacroAction.IfTextExists, MacroAction.IfTextMissing) && step.value.isBlank()) {
             return "Step ${index + 1} needs a text or view-ID target."
         }
+        if (step.action in setOf(MacroAction.IfTextExists, MacroAction.IfTextMissing) &&
+            steps.drop(index + 1).take(step.skipCount).any { it.action == MacroAction.LoopStart || it.action == MacroAction.LoopEnd }
+        ) {
+            return "Step ${index + 1} cannot conditionally skip a loop boundary."
+        }
         when (step.action) {
             MacroAction.LoopStart -> {
                 loopDepth++
