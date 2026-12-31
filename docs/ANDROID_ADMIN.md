@@ -68,10 +68,10 @@ The Picker API does **not** enumerate the entire account. It only returns items 
 - Grant **Display over other apps** from the photos destination to show the floating pause/resume and stop panel over Google Photos.
 - Start recording with the target package (Google Photos defaults to com.google.android.apps.photos), switch to that app and click through the workflow, then return to the admin app and stop/save. The recorder stores semantic text, content-description and view-ID click actions plus approximate delays.
 - Saved macros can be replayed against their configured target package. Playback launches that app, waits briefly for the handoff, and stops if the foreground package changes or a semantic target cannot be found.
-- Coordinate gestures are supported by the macro model but are not currently exposed by the simple editor/recorder. Destructive delete/trash actions are intentionally absent. The floating panel can pause/resume or stop playback.
+- The multi-step editor supports semantic taps, coordinate taps, long presses, swipes, back, waits, text-presence conditions and bounded nested loops. Macro validation rejects unbalanced loops, invalid targets and unsafe conditional jumps; playback has a hard step-count cap. Destructive delete/trash actions are intentionally absent. The floating panel can pause/resume or stop playback.
 - Accessibility and overlay access are powerful permissions. They are opt-in through Android Settings and should remain enabled only while using automation. The current implementation does not require root and does not attempt to bypass Google Photos account/API restrictions.
 
-Imported cloud media is stored privately inside the app and can be batch-exported to a user-selected Storage Access Framework folder. The current UI does not yet provide perceptual similarity analysis, burst grouping, or multi-condition metadata filters.
+Imported cloud media is stored privately inside the app and can be batch-exported to a user-selected Storage Access Framework folder. The current UI does not yet provide perceptual similarity analysis, burst grouping, multi-condition metadata filters, or resumable imports after a failed download.
 
 ## Build
 
