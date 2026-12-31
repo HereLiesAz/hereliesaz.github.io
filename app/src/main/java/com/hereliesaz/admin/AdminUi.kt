@@ -1139,6 +1139,8 @@ private fun formatBytes(bytes: Long): String =
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var media by remember { mutableStateOf<List<LocalMedia>>(emptyList()) }
+    var similarPairs by remember { mutableStateOf<List<SimilarPair>>(emptyList()) }
+    var burstGroups by remember { mutableStateOf<List<BurstGroup>>(emptyList()) }
     var macros by remember { mutableStateOf(MacroStore(context).all()) }
     var sort by remember { mutableStateOf(MediaSort.Newest) }
     var busy by remember { mutableStateOf(false) }
@@ -1325,12 +1327,21 @@ private fun formatBytes(bytes: Long): String =
                 val library = PhotoLibrary(context.contentResolver)
                 val indexed = withContext(Dispatchers.IO) {
                     library.scan(includeImages = imageGranted, includeVideos = videoGranted).let { found ->
-                        if (hashFiles) found.map { it.copy(sha256 = library.hash(it)) } else found
+                        if (hashFiles) found.map { item ->
+                            item.copy(
+                                sha256 = library.hash(item),
+                                perceptualHash = library.perceptualHash(item),
+                            )
+                        } else found
                     }
                 }
+                val nearMatches = withContext(Dispatchers.IO) { library.similarPairs(indexed) }
+                val bursts = withContext(Dispatchers.IO) { library.burstGroups(indexed) }
                 media = sortLocalMedia(indexed, sort)
+                similarPairs = nearMatches
+                burstGroups = bursts
                 val duplicateCount = library.exactDuplicates(indexed).sumOf { it.items.size }
-                status = "${indexed.size} items indexed · ${duplicateCount} items in exact-duplicate groups."
+                status = "${indexed.size} items indexed · ${duplicateCount} exact-copy items · ${nearMatches.size} visually similar pairs · ${bursts.size} burst groups."
             } catch (error: SecurityException) {
                 status = "Media access changed or is incomplete. Grant access again and rescan."
             } catch (error: Exception) {
@@ -1410,6 +1421,15 @@ private fun formatBytes(bytes: Long): String =
         if (media.isNotEmpty()) {
             val groups = media.filter { it.sha256 != null }.groupBy { it.sha256!! }.filterValues { it.size > 1 }
             Text("${media.size} media items · ${groups.size} exact duplicate groups", color = Good)
+            if (similarPairs.isNotEmpty()) {
+                Text("Visually similar candidates (not automatically removed)", style = MaterialTheme.typography.titleMedium)
+                similarPairs.take(50).forEach { pair ->
+                    Text("${pair.first.name} ↔ ${pair.second.name} · distance ${pair.distance}", color = Ink.copy(alpha = 0.72f))
+                }
+            }
+            if (burstGroups.isNotEmpty()) {
+                Text("${burstGroups.size} burst groups detected by capture-time proximity.", color = Ink.copy(alpha = 0.72f))
+            }
             media.take(100).forEach { item ->
                 Column(Modifier.fillMaxWidth().border(1.dp, Ink.copy(alpha = 0.18f)).padding(8.dp)) {
                     Text(item.name)
