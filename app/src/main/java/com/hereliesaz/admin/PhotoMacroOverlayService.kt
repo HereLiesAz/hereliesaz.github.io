@@ -10,6 +10,7 @@ import android.view.MotionEvent
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.TextView
 
 class PhotoMacroOverlayService : Service() {
     private lateinit var windowManager: WindowManager
@@ -23,6 +24,30 @@ class PhotoMacroOverlayService : Service() {
             setPadding(12, 8, 12, 8)
             setBackgroundColor(0xEE000000.toInt())
         }
+        val header = TextView(this).apply {
+            text = "PHOTO MACRO  ·  DRAG"
+            setTextColor(0xFFF4F0E6.toInt())
+            setPadding(12, 10, 12, 10)
+            setOnTouchListener { view, event ->
+                val container = view.parent as? LinearLayout ?: return@setOnTouchListener false
+                val params = container.layoutParams as? WindowManager.LayoutParams ?: return@setOnTouchListener false
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        view.setTag(floatArrayOf(event.rawX - params.x, event.rawY - params.y))
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val offsets = view.getTag() as? FloatArray ?: return@setOnTouchListener false
+                        params.x = (event.rawX - offsets[0]).toInt()
+                        params.y = (event.rawY - offsets[1]).toInt()
+                        windowManager.updateViewLayout(container, params)
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+        controls.addView(header)
         controls.addView(Button(this).apply {
             text = "pause / resume"
             setOnClickListener { sendBroadcast(Intent(PhotoMacroAccessibilityService.ACTION_PAUSE).setPackage(packageName)) }
