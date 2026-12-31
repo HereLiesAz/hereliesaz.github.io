@@ -41,6 +41,7 @@
 
         <service
             android:name=".PhotoMacroAccessibilityService"
+            android:label="HereLiesAz Admin Macro Service"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
             android:exported="true">
             <intent-filter>
