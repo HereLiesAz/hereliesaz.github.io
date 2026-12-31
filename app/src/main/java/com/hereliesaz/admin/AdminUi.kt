@@ -1604,40 +1604,43 @@ private fun formatBytes(bytes: Long): String =
                         if (!context.isPhotoMacroServiceEnabled()) {
                             status = "Enable the macro accessibility service before running macros."
                             context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        } else if (!Settings.canDrawOverlays(context)) {
+                            status = "Grant overlay permission before running macros so pause/stop controls remain available."
+                            context.startActivity(
+                                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")),
+                            )
                         } else {
-                        val steps = JSONArray().apply {
-                            macro.steps.forEach { step ->
-                                put(JSONObject().apply {
-                                    put("action", step.action.name)
-                                    put("value", step.value)
-                                    put("x", step.x.toDouble())
-                                    put("y", step.y.toDouble())
-                                    put("x2", step.x2.toDouble())
-                                    put("y2", step.y2.toDouble())
-                                    put("delayMs", step.delayMs)
-                                    put("repeatCount", step.repeatCount)
-                                    put("skipCount", step.skipCount)
-                                })
+                            val targetIntent = context.packageManager.getLaunchIntentForPackage(macro.targetPackage)
+                            if (targetIntent == null) {
+                                status = "Target app is not installed: " + macro.targetPackage
+                            } else {
+                                val steps = JSONArray().apply {
+                                    macro.steps.forEach { step ->
+                                        put(JSONObject().apply {
+                                            put("action", step.action.name)
+                                            put("value", step.value)
+                                            put("x", step.x.toDouble())
+                                            put("y", step.y.toDouble())
+                                            put("x2", step.x2.toDouble())
+                                            put("y2", step.y2.toDouble())
+                                            put("delayMs", step.delayMs)
+                                            put("repeatCount", step.repeatCount)
+                                            put("skipCount", step.skipCount)
+                                        })
+                                    }
+                                }
+                                context.sendBroadcast(
+                                    Intent(PhotoMacroAccessibilityService.ACTION_RUN)
+                                        .setPackage(context.packageName)
+                                        .putExtra(PhotoMacroAccessibilityService.EXTRA_STEPS, steps.toString())
+                                        .putExtra(PhotoMacroAccessibilityService.EXTRA_TARGET, macro.targetPackage)
+                                        .putExtra(PhotoMacroAccessibilityService.EXTRA_NAME, macro.name),
+                                )
+                                context.startService(Intent(context, PhotoMacroOverlayService::class.java))
+                                targetIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                context.startActivity(targetIntent)
+                                status = "Macro queued. The target app is opening; playback begins after a short handoff."
                             }
-                        }
-                        context.sendBroadcast(
-                            Intent(PhotoMacroAccessibilityService.ACTION_RUN)
-                                .setPackage(context.packageName)
-                                .putExtra(PhotoMacroAccessibilityService.EXTRA_STEPS, steps.toString())
-                                .putExtra(PhotoMacroAccessibilityService.EXTRA_TARGET, macro.targetPackage)
-                                .putExtra(PhotoMacroAccessibilityService.EXTRA_NAME, macro.name),
-                        )
-                        if (Build.VERSION.SDK_INT >= 23 && Settings.canDrawOverlays(context)) {
-                            context.startService(Intent(context, PhotoMacroOverlayService::class.java))
-                        }
-                        val targetIntent = context.packageManager.getLaunchIntentForPackage(macro.targetPackage)
-                        if (targetIntent != null) {
-                            targetIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            context.startActivity(targetIntent)
-                            status = "Macro queued. The target app is opening; playback begins after a short handoff."
-                        } else {
-                            status = "Macro queued, but target app is not installed: " + macro.targetPackage
-                        }
                         }
                     }) { Text("run") }
                     TextButton(onClick = {
