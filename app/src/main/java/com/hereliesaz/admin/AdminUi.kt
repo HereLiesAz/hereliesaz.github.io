@@ -1192,7 +1192,11 @@ private fun formatBytes(bytes: Long): String =
     }
     var googleBusy by remember { mutableStateOf(false) }
     var googleStatus by remember { mutableStateOf("Google Photos is not connected.") }
-    var googleDownloads by remember { mutableStateOf<List<String>>(emptyList()) }
+    var googleDownloads by remember {
+        mutableStateOf(java.io.File(context.filesDir, "google-photos").listFiles()?.filter { it.isFile }?.map { it.name }.orEmpty())
+    }
+    var pendingPickerSessionId by remember { mutableStateOf(GooglePickerSessionStore(context).load()) }
+    var resumePendingPicker by remember { mutableStateOf(false) }
     val authorizationClient = remember(context) { Identity.getAuthorizationClient(context) }
 
     fun importGooglePhotos(accessToken: String, resumePending: Boolean = false) {
