@@ -1286,10 +1286,14 @@ private fun formatBytes(bytes: Long): String =
                     sourceFiles.forEachIndexed { index, file ->
                         googleStatus = "Exporting ${index + 1} of ${sourceFiles.size}: ${file.name}"
                         withContext(Dispatchers.IO) {
+                            val rootDocumentUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(
+                                treeUri,
+                                android.provider.DocumentsContract.getTreeDocumentId(treeUri),
+                            )
                             val mime = java.net.URLConnection.guessContentTypeFromName(file.name) ?: "application/octet-stream"
                             val destination = android.provider.DocumentsContract.createDocument(
                                 context.contentResolver,
-                                treeUri,
+                                rootDocumentUri,
                                 mime,
                                 file.name,
                             ) ?: throw IllegalStateException("Could not create ${file.name} in the selected folder.")
