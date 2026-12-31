@@ -46,7 +46,8 @@ The native **photos** destination combines device-local media indexing with a re
 
 - Requests Android media permissions at runtime. Android 14+ supports partial photo/video access; the inventory only includes media Android makes visible to this app.
 - Scans image and video MediaStore collections, recording filename, MIME type, file size, modified/capture time and dimensions.
-- **Scan + hash** streams each selected media file through SHA-256 in bounded memory. Exact duplicate groups are based on matching hashes only; no files are deleted or changed.
+- **Scan + hash + similarity** streams each selected media file through SHA-256 in bounded memory and computes a sampled 64-bit difference hash for images. Exact duplicate groups use matching SHA-256 hashes; visually similar pairs use a Hamming-distance threshold and are suggestions only. No files are deleted or changed.
+- Burst groups are inferred from adjacent image capture times within 1.5 seconds. This is a heuristic, not a guarantee that every group is a camera burst.
 - Sorts by date, size, name and pixel area. Media that lacks a value remains unknown rather than being treated as a real zero-sized or zero-date asset.
 - Local scan is not a complete Google Photos cloud-library index. Cloud items must be selected through the Picker flow.
 
@@ -71,7 +72,7 @@ The Picker API does **not** enumerate the entire account. It only returns items 
 - The multi-step editor supports semantic taps, coordinate taps, long presses, swipes, back, waits, text-presence conditions and bounded nested loops. Macro validation rejects unbalanced loops, invalid targets and unsafe conditional jumps; playback has a hard step-count cap. Destructive delete/trash actions are intentionally absent. The floating panel can pause/resume or stop playback.
 - Accessibility and overlay access are powerful permissions. They are opt-in through Android Settings and should remain enabled only while using automation. The current implementation does not require root and does not attempt to bypass Google Photos account/API restrictions.
 
-Imported cloud media is stored privately inside the app and can be batch-exported to a user-selected Storage Access Framework folder. The current UI does not yet provide perceptual similarity analysis, burst grouping, multi-condition metadata filters, or resumable imports after a failed download.
+Imported cloud media is stored privately inside the app and can be batch-exported to a user-selected Storage Access Framework folder. The current UI does not yet provide multi-condition metadata filters or resumable imports after a failed download.
 
 ## Build
 
