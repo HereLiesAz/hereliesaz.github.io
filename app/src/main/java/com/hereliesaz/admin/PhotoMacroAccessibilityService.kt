@@ -167,9 +167,11 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
             Match.DESCRIPTION -> root?.let { findByDescription(it, value) }
             Match.VIEW_ID -> root?.findAccessibilityNodeInfosByViewId(value)
         }.orEmpty()
-        val node = nodes.firstOrNull { it.isVisibleToUser && (it.isClickable || it.parent?.isClickable == true) }
-        val clickable = if (node?.isClickable == true) node else node?.parent
+        val node = nodes.firstOrNull { it.isVisibleToUser }
+        val parent = if (node?.isClickable == true) null else node?.parent
+        val clickable = if (node?.isClickable == true) node else parent
         val clicked = clickable?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        if (parent != null) parent.recycle()
         nodes.forEach { it.recycle() }
         if (root != null && nodes.none { it === root }) root.recycle()
         if (!clicked) {
@@ -181,10 +183,17 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
 
     private fun findByDescription(root: AccessibilityNodeInfo, value: String): List<AccessibilityNodeInfo> {
         val found = mutableListOf<AccessibilityNodeInfo>()
-        if (root.contentDescription?.toString()?.contains(value, ignoreCase = true) == true) found += root
-        for (i in 0 until root.childCount) root.getChild(i)?.let { child ->
-            found += findByDescription(child, value)
+        fun visit(node: AccessibilityNodeInfo, isRoot: Boolean) {
+            if (node.contentDescription?.toString()?.contains(value, ignoreCase = true) == true) {
+                found += node
+            } else {
+                for (index in 0 until node.childCount) {
+                    node.getChild(index)?.let { visit(it, false) }
+                }
+                if (!isRoot) node.recycle()
+            }
         }
+        visit(root, true)
         return found
     }
 
