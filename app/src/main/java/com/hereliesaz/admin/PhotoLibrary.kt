@@ -3,6 +3,8 @@ package com.hereliesaz.admin
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.database.Cursor
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.MediaStore
 import java.security.MessageDigest
@@ -21,11 +23,14 @@ data class LocalMedia(
     val width: Int?,
     val height: Int?,
     val sha256: String? = null,
+    val perceptualHash: Long? = null,
 )
 
 enum class MediaSort { Newest, Oldest, Largest, Smallest, Name, Resolution }
 
 data class DuplicateGroup(val sha256: String, val items: List<LocalMedia>)
+data class SimilarPair(val first: LocalMedia, val second: LocalMedia, val distance: Int)
+data class BurstGroup(val items: List<LocalMedia>)
 
 class PhotoLibrary(private val resolver: ContentResolver) {
     fun scan(includeImages: Boolean = true, includeVideos: Boolean = true): List<LocalMedia> {
@@ -90,6 +95,83 @@ class PhotoLibrary(private val resolver: ContentResolver) {
             .map { matches -> DuplicateGroup(matches.first().sha256!!, matches) }
             .sortedByDescending { group -> group.items.sumOf { it.sizeBytes } }
 
+    fun perceptualHash(item: LocalMedia): Long? {
+        if (item.kind != PhotoKind.Image) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(item.uri)?.use { BitmapFactory.decodeStream(it, null, bounds) } ?: return null
+        var sample = 1
+        val largest = maxOf(bounds.outWidth, bounds.outHeight)
+        while (largest > 0 && largest / sample > 512) sample *= 2
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val bitmap = resolver.openInputStream(item.uri)?.use { BitmapFactory.decodeStream(it, null, options) } ?: return null
+        val scaled = Bitmap.createScaledBitmap(bitmap, 9, 8, true)
+        bitmap.recycle()
+        var hash = 0L
+        for (y in 0 until 8) {
+            for (x in 0 until 8) {
+                val left = scaled.getPixel(x, y)
+                val right = scaled.getPixel(x + 1, y)
+                val leftGray = ((left shr 16 and 0xff) * 299 + (left shr 8 and 0xff) * 587 + (left and 0xff) * 114) / 1000
+                val rightGray = ((right shr 16 and 0xff) * 299 + (right shr 8 and 0xff) * 587 + (right and 0xff) * 114) / 1000
+                hash = (hash shl 1) or if (leftGray > rightGray) 1L else 0L
+            }
+        }
+        scaled.recycle()
+        return hash
+    }
+
+    fun similarPairs(items: List<LocalMedia>, maxDistance: Int = 6): List<SimilarPair> {
+        val candidates = HashSet<Long>()
+        val indexed = items.mapIndexedNotNull { index, item -> item.perceptualHash?.let { index to it } }
+        candidateScan@ for (band in 0 until 8) {
+            val buckets = indexed.groupBy { (_, hash) -> ((hash ushr (band * 8)) and 0xff).toInt() }
+            for (bucket in buckets.values) {
+                for (left in 0 until bucket.size) {
+                    for (right in left + 1 until bucket.size) {
+                        val a = bucket[left].first
+                        val b = bucket[right].first
+                        val low = minOf(a, b)
+                        val high = maxOf(a, b)
+                        candidates += (low.toLong() shl 32) or (high.toLong() and 0xffffffffL)
+                        if (candidates.size >= 100_000) break@candidateScan
+                    }
+                }
+            }
+        }
+        return candidates.mapNotNull { key ->
+            val firstIndex = (key ushr 32).toInt()
+            val secondIndex = key.toInt()
+            val first = items[firstIndex]
+            val second = items[secondIndex]
+            val distance = perceptualDistance(first.perceptualHash!!, second.perceptualHash!!)
+            if (distance <= maxDistance) SimilarPair(first, second, distance) else null
+        }.sortedBy { it.distance }
+    }
+
+    fun burstGroups(items: List<LocalMedia>, windowMillis: Long = 1_500L): List<BurstGroup> {
+        val dated = items.filter { it.kind == PhotoKind.Image }
+            .mapNotNull { item ->
+                val timestamp = item.takenMillis ?: item.modifiedSeconds.takeIf { it > 0 }?.times(1000)
+                timestamp?.takeIf { it > 0 }?.let { it to item }
+            }.sortedBy { it.first }
+        val groups = mutableListOf<BurstGroup>()
+        var current = mutableListOf<LocalMedia>()
+        var previous = 0L
+        dated.forEach { (timestamp, item) ->
+            if (current.isNotEmpty() && timestamp - previous > windowMillis) {
+                if (current.size > 1) groups += BurstGroup(current.toList())
+                current = mutableListOf()
+            }
+            current += item
+            previous = timestamp
+        }
+        if (current.size > 1) groups += BurstGroup(current.toList())
+        return groups
+    }
+
     private fun Cursor.string(column: String): String? {
         val index = getColumnIndex(column)
         return if (index >= 0 && !isNull(index)) getString(index) else null
@@ -141,3 +223,6 @@ fun <T> groupExactHashes(items: List<Pair<T, String?>>): List<List<T>> =
         .values
         .filter { it.size > 1 }
         .map { matches -> matches.map { it.first } }
+
+
+fun perceptualDistance(first: Long, second: Long): Int = java.lang.Long.bitCount(first xor second)
