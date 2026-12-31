@@ -10,6 +10,5 @@ permissions:
 
 jobs:
   label:
-    # Deliberately NOT SHA-pinned: this is the owner's own central workflow
-    # library, which is updated in place and refreshes callers like this one.
-    uses: HereLiesAz/workflows/.github/workflows/pr-labeler.yml@main
+    # Pin the shared labeler workflow to a reviewed immutable commit.
+    uses: HereLiesAz/workflows/.github/workflows/pr-labeler.yml@2c301b0a4b2d5e81912bc835080eeda7ee959bec
