@@ -1,6 +1,7 @@
 package com.hereliesaz.admin
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -8,6 +9,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -39,6 +41,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -1151,6 +1157,82 @@ private fun formatBytes(bytes: Long): String =
             Manifest.permission.READ_MEDIA_VIDEO,
         ) else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
     }
+    var googleBusy by remember { mutableStateOf(false) }
+    var googleStatus by remember { mutableStateOf("Google Photos is not connected.") }
+    var googleDownloads by remember { mutableStateOf<List<String>>(emptyList()) }
+    val authorizationClient = remember(context) { Identity.getAuthorizationClient(context) }
+
+    fun importGooglePhotos(accessToken: String) {
+        scope.launch {
+            googleBusy = true
+            googleDownloads = emptyList()
+            var sessionId: String? = null
+            var selectionComplete = false
+            try {
+                val client = GooglePhotosPickerClient(accessToken, context.filesDir)
+                val session = withContext(Dispatchers.IO) { client.createSession() }
+                sessionId = session.id
+                googleStatus = "Opening Google Photos. Select the media to import."
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(session.pickerUri)))
+                var current = session
+                var elapsed = 0L
+                while (!current.mediaItemsSet && elapsed < session.timeoutMs) {
+                    delay(current.pollIntervalMs)
+                    current = withContext(Dispatchers.IO) { client.getSession(session.id) }
+                    elapsed += current.pollIntervalMs
+                    googleStatus = if (current.mediaItemsSet) "Selection complete. Retrieving selected media…" else
+                        "Waiting for your selection in Google Photos… ${elapsed / 1000}s"
+                }
+                if (!current.mediaItemsSet) {
+                    googleStatus = "Picker session timed out. Start a new selection."
+                    return@launch
+                }
+                val selected = withContext(Dispatchers.IO) { client.listMediaItems(session.id) }
+                if (selected.isEmpty()) {
+                    googleStatus = "No media items were selected."
+                    selectionComplete = true
+                    return@launch
+                }
+                val saved = mutableListOf<String>()
+                selected.forEachIndexed { index, item ->
+                    googleStatus = "Downloading ${index + 1} of ${selected.size}: ${item.filename}"
+                    val downloaded = withContext(Dispatchers.IO) { client.download(item) }
+                    saved += downloaded.file.absolutePath
+                    googleDownloads = saved.map { path -> java.io.File(path).name }
+                }
+                selectionComplete = true
+                googleStatus = "Imported ${saved.size} selected item(s) into app-private storage."
+            } catch (error: Exception) {
+                googleStatus = "Google Photos import failed: ${error.message ?: "unknown error"}"
+            } finally {
+                if (selectionComplete && sessionId != null) {
+                    runCatching {
+                        withContext(Dispatchers.IO) {
+                            GooglePhotosPickerClient(accessToken, context.filesDir).deleteSession(sessionId!!)
+                        }
+                    }
+                }
+                googleBusy = false
+            }
+        }
+    }
+
+    val authorizationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            runCatching { authorizationClient.getAuthorizationResultFromIntent(result.data!!) }
+                .onSuccess { authorization ->
+                    val token = authorization.accessToken
+                    if (!token.isNullOrBlank()) importGooglePhotos(token)
+                    else googleStatus = "Google did not return a Photos access token."
+                }
+                .onFailure { error -> googleStatus = "Google authorization failed: ${error.message ?: "unknown error"}" }
+        } else {
+            googleStatus = "Google Photos authorization was cancelled."
+        }
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { results ->
@@ -1203,6 +1285,37 @@ private fun formatBytes(bytes: Long): String =
             "Local indexing, exact-file analysis, and user-defined macros. Google Photos cloud media must be selected through its official Picker flow; device indexing only sees media Android grants access to.",
             color = Ink.copy(alpha = 0.68f),
         )
+        Button(
+            onClick = {
+                val request = AuthorizationRequest.builder()
+                    .setRequestedScopes(listOf(Scope(GooglePhotosPickerClient.SCOPE)))
+                    .build()
+                authorizationClient.authorize(request)
+                    .addOnSuccessListener { authorization ->
+                        if (authorization.hasResolution()) {
+                            val pendingIntent = authorization.pendingIntent
+                            if (pendingIntent != null) {
+                                authorizationLauncher.launch(IntentSenderRequest.Builder(pendingIntent.intentSender).build())
+                            } else googleStatus = "Google authorization requires a resolution that was not returned."
+                        } else {
+                            val token = authorization.accessToken
+                            if (!token.isNullOrBlank()) importGooglePhotos(token)
+                            else googleStatus = "Google did not return a Photos access token."
+                        }
+                    }
+                    .addOnFailureListener { error ->
+                        googleStatus = "Google authorization unavailable: ${error.message ?: "check Google Play services"}"
+                    }
+            },
+            enabled = !googleBusy,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(if (googleBusy) "importing Google Photos…" else "connect + import from Google Photos") }
+        StatusText(googleStatus)
+        if (googleDownloads.isNotEmpty()) {
+            Text("Imported files", style = MaterialTheme.typography.titleMedium)
+            googleDownloads.forEach { name -> Text(name, color = Ink.copy(alpha = 0.72f)) }
+        }
+
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { scan(false) }, enabled = !busy) { Text("scan device") }
             OutlinedButton(onClick = { scan(true) }, enabled = !busy) { Text("scan + hash") }
