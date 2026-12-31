@@ -7,7 +7,6 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
-import java.util.UUID
 
 data class GooglePickerSession(
     val id: String,
@@ -84,7 +83,8 @@ class GooglePhotosPickerClient(
         val safeName = media.filename.replace(Regex("[^A-Za-z0-9._-]"), "_").take(120)
             .ifBlank { "google-photo" }
         val directory = File(privateFilesDir, "google-photos").apply { mkdirs() }
-        val output = File(directory, "${UUID.randomUUID()}-$safeName")
+        val safeId = media.id.replace(Regex("[^A-Za-z0-9_-]"), "_").take(100)
+        val output = File(directory, "$safeId-$safeName")
         var lastError: Exception? = null
         repeat(3) { attempt ->
             val connection = (URL(media.baseUrl + suffix).openConnection() as HttpURLConnection).apply {
@@ -189,12 +189,21 @@ class GooglePickerSessionStore(context: Context) {
     private val prefs = context.getSharedPreferences("google_picker_session", Context.MODE_PRIVATE)
 
     fun save(sessionId: String) {
+        if (load() != sessionId) prefs.edit().remove("completed_media_ids").apply()
         prefs.edit().putString("session_id", sessionId).apply()
     }
 
     fun load(): String? = prefs.getString("session_id", null)
 
+    fun completedMediaIds(): Set<String> =
+        prefs.getStringSet("completed_media_ids", emptySet())?.toSet().orEmpty()
+
+    fun markMediaCompleted(mediaId: String) {
+        val completed = completedMediaIds().toMutableSet().apply { add(mediaId) }
+        prefs.edit().putStringSet("completed_media_ids", completed).apply()
+    }
+
     fun clear() {
-        prefs.edit().remove("session_id").apply()
+        prefs.edit().remove("session_id").remove("completed_media_ids").apply()
     }
 }
