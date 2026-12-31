@@ -1314,7 +1314,14 @@ private fun formatBytes(bytes: Long): String =
                         if (Build.VERSION.SDK_INT >= 23 && Settings.canDrawOverlays(context)) {
                             context.startService(Intent(context, PhotoMacroOverlayService::class.java))
                         }
-                        status = "Macro dispatched. Ensure the accessibility service is enabled and the target app is foregrounded."
+                        val targetIntent = context.packageManager.getLaunchIntentForPackage(macro.targetPackage)
+                        if (targetIntent != null) {
+                            targetIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            context.startActivity(targetIntent)
+                            status = "Macro queued. The target app is opening; playback begins after a short handoff."
+                        } else {
+                            status = "Macro queued, but target app is not installed: " + macro.targetPackage
+                        }
                     }) { Text("run") }
                     TextButton(onClick = {
                         MacroStore(context).delete(macro.id)
