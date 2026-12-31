@@ -40,7 +40,8 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
                 ACTION_RECORD_STOP -> saveRecording()
                 ACTION_PAUSE -> {
                     paused = !paused
-                    if (!paused && running) executeNext()
+                    if (paused) handler.removeCallbacksAndMessages(null)
+                    else if (running) executeNext()
                 }
                 ACTION_STOP -> stopMacro()
             }
@@ -51,6 +52,8 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         val filter = IntentFilter().apply {
             addAction(ACTION_RUN)
+            addAction(ACTION_RECORD_START)
+            addAction(ACTION_RECORD_STOP)
             addAction(ACTION_PAUSE)
             addAction(ACTION_STOP)
         }
@@ -76,7 +79,13 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
         }
         if (action != null && value.isNotBlank()) {
             val now = System.currentTimeMillis()
-            recordedSteps += MacroStep(action, value, delayMs = (now - lastRecordedAt).coerceIn(250L, 10_000L))
+            if (recordedSteps.isNotEmpty()) {
+                recordedSteps += MacroStep(
+                    MacroAction.Wait,
+                    delayMs = (now - lastRecordedAt).coerceIn(250L, 10_000L),
+                )
+            }
+            recordedSteps += MacroStep(action, value, delayMs = 500L)
             lastRecordedAt = now
         }
         source.recycle()
