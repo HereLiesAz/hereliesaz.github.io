@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - "feature/**"
     paths:
       - "app/**"
       - "gradle/**"
@@ -29,6 +28,10 @@ on:
       - "package.json"
       - "package-lock.json"
   workflow_dispatch:
+
+concurrency:
+  group: android-verify-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
