@@ -1240,30 +1240,45 @@ private fun formatBytes(bytes: Long): String =
                     googleStatus = "Picker session timed out. Start a new selection."
                     return@launch
                 }
-                val selected = withContext(Dispatchers.IO) { client.listMediaItems(session.id) }
-                if (selected.isEmpty()) {
+                var downloadedNow = 0
+                var processedCount = 0
+                var pageToken: String? = null
+                var selectedCount = 0
+                do {
+                    // Fetch one page, then download it before requesting another page.
+                    // Picker URLs expire, so retaining the whole selection before downloading
+                    // needlessly ages later pages and scales memory with the batch size.
+                    val page = withContext(Dispatchers.IO) {
+                        client.listMediaItemsPage(session.id, pageToken)
+                    }
+                    selectedCount += page.items.size
+                    val completedIds = store.completedMediaIds()
+                    for (item in page.items) {
+                        processedCount++
+                        if (item.id !in completedIds) {
+                            googleStatus = "Downloading selected item $processedCount: ${item.filename}"
+                            withContext(Dispatchers.IO) { client.download(item) }
+                            store.markMediaCompleted(item.id)
+                            downloadedNow++
+                            googleDownloads = java.io.File(context.filesDir, "google-photos").listFiles()
+                                ?.filter { it.isFile }?.map { it.name }.orEmpty()
+                        } else {
+                            googleStatus = "Resuming selected item $processedCount: ${item.filename}"
+                        }
+                    }
+                    pageToken = page.nextPageToken
+                } while (pageToken != null)
+                if (selectedCount == 0) {
                     withContext(Dispatchers.IO) { client.deleteSession(session.id) }
                     store.clear()
                     pendingPickerSessionId = null
                     googleStatus = "No media items were selected."
                     return@launch
                 }
-                var downloadedNow = 0
-                val completedIds = store.completedMediaIds()
-                selected.forEachIndexed { index, item ->
-                    if (item.id !in completedIds) {
-                        googleStatus = "Downloading ${index + 1} of ${selected.size}: ${item.filename}"
-                        withContext(Dispatchers.IO) { client.download(item) }
-                        store.markMediaCompleted(item.id)
-                        downloadedNow++
-                        googleDownloads = java.io.File(context.filesDir, "google-photos").listFiles()
-                            ?.filter { it.isFile }?.map { it.name }.orEmpty()
-                    }
-                }
                 runCatching { withContext(Dispatchers.IO) { client.deleteSession(session.id) } }
                 store.clear()
                 pendingPickerSessionId = null
-                googleStatus = "Imported ${selected.size} selected item(s); downloaded ${downloadedNow} new file(s)."
+                googleStatus = "Processed $selectedCount selected item(s); downloaded $downloadedNow new file(s)."
             } catch (cancelled: CancellationException) {
                 googleStatus = "Picker import paused. The current session is retained for resume."
                 throw cancelled

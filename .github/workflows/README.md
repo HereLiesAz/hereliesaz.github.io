@@ -11,6 +11,7 @@ A grey unknown badge means no recorded outcome. No logs are stored in this READM
 
 | Workflow | Execution | Outcome |
 | --- | --- | --- |
+| Android admin verification | Local | [![Latest outcome](https://workflows.hereliesaz.workers.dev/outcome/1148736516?workflow=.github%2Fworkflows%2Fandroid-verify.yml)](https://workflows.hereliesaz.workers.dev/outcome/1148736516?workflow=.github%2Fworkflows%2Fandroid-verify.yml&view=run) |
 | Dedup Scan | Central | [![Latest outcome](https://workflows.hereliesaz.workers.dev/outcome/1148736516?workflow=.github%2Fworkflows%2Fdedup_scan.yml)](https://workflows.hereliesaz.workers.dev/outcome/1148736516?workflow=.github%2Fworkflows%2Fdedup_scan.yml&view=run) |
 | Deploy Site (The Gallery) | Local | [![Latest outcome](https://workflows.hereliesaz.workers.dev/outcome/1148736516?workflow=.github%2Fworkflows%2Fdeploy.yml)](https://workflows.hereliesaz.workers.dev/outcome/1148736516?workflow=.github%2Fworkflows%2Fdeploy.yml&view=run) |
 | Labeler | Local | [![Latest outcome](https://workflows.hereliesaz.workers.dev/outcome/1148736516?workflow=.github%2Fworkflows%2Flabel.yml)](https://workflows.hereliesaz.workers.dev/outcome/1148736516?workflow=.github%2Fworkflows%2Flabel.yml&view=run) |

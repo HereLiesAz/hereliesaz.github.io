@@ -72,7 +72,7 @@ The Picker API does **not** enumerate the entire account. It only returns items 
 - The multi-step editor supports semantic taps, coordinate taps, long presses, swipes, back, waits, text-presence conditions and bounded nested loops. Macro validation rejects unbalanced loops, invalid targets and unsafe conditional jumps; playback has a hard step-count cap. Destructive delete/trash actions are intentionally absent. The floating panel can pause/resume or stop playback, and a bounded local execution log records macro lifecycle and failures.
 - Accessibility and overlay access are powerful permissions. They are opt-in through Android Settings and should remain enabled only while using automation. The current implementation does not require root and does not attempt to bypass Google Photos account/API restrictions.
 
-Imported cloud media is stored privately inside the app and can be batch-exported to a user-selected Storage Access Framework folder. The current UI does not yet provide multi-condition metadata filters or resumable imports after a failed download.
+Imported cloud media is stored privately inside the app and can be batch-exported to a user-selected Storage Access Framework folder. The photos inventory supports combined metadata filters. Picker imports persist the active session and completed media IDs so an interrupted batch can be resumed after reauthorization. Media-item pagination is consumed one page at a time, with each page downloaded before the next page is requested; this avoids retaining the full selection in memory and reduces the time later-page download URLs sit unused. A resumed import re-reads the selection from the retained Picker session and skips items already recorded as complete. The import currently processes one media item at a time, deliberately keeping network and file I/O bounded.
 
 ## Build
 
@@ -81,7 +81,7 @@ chmod +x gradlew
 ./gradlew assembleDebug
 ~~~
 
-The wrapper pins Gradle 9.7.1 (`gradle/wrapper/gradle-wrapper.properties`). No workflow builds the app: the Android CI and release workflows that once did are retired, so build and test locally.
+The wrapper pins Gradle 9.7.1 (`gradle/wrapper/gradle-wrapper.properties`). The repository's `android-verify.yml` workflow runs `testDebugUnitTest` and `assembleDebug` with JDK 21 on pull requests and relevant pushes, then runs `npm run verify`. You can run the same checks locally:
 
 ## Releases and self-updates
 
