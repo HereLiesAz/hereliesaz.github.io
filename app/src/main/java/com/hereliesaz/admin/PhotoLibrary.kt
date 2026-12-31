@@ -98,7 +98,8 @@ class PhotoLibrary(private val resolver: ContentResolver) {
     fun perceptualHash(item: LocalMedia): Long? {
         if (item.kind != PhotoKind.Image) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(item.uri)?.use { BitmapFactory.decodeStream(it, null, bounds) } ?: return null
+        val boundsStream = resolver.openInputStream(item.uri) ?: return null
+        boundsStream.use { BitmapFactory.decodeStream(it, null, bounds) }
         var sample = 1
         val largest = maxOf(bounds.outWidth, bounds.outHeight)
         while (largest > 0 && largest / sample > 512) sample *= 2
@@ -107,8 +108,8 @@ class PhotoLibrary(private val resolver: ContentResolver) {
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         val bitmap = resolver.openInputStream(item.uri)?.use { BitmapFactory.decodeStream(it, null, options) } ?: return null
-        val scaled = Bitmap.createScaledBitmap(bitmap, 9, 8, true)
-        bitmap.recycle()
+        val scaled = if (bitmap.width == 9 && bitmap.height == 8) bitmap else Bitmap.createScaledBitmap(bitmap, 9, 8, true)
+        if (scaled !== bitmap) bitmap.recycle()
         var hash = 0L
         for (y in 0 until 8) {
             for (x in 0 until 8) {
