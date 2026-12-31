@@ -71,7 +71,7 @@ The Picker API does **not** enumerate the entire account. It only returns items 
 - Coordinate gestures are supported by the macro model but are not currently exposed by the simple editor/recorder. Destructive delete/trash actions are intentionally absent. The floating panel can pause/resume or stop playback.
 - Accessibility and overlay access are powerful permissions. They are opt-in through Android Settings and should remain enabled only while using automation. The current implementation does not require root and does not attempt to bypass Google Photos account/API restrictions.
 
-Imported cloud media is stored privately inside the app. A later export step will add user-selected SAF destinations and batch export. The current UI does not yet provide that export flow, perceptual similarity analysis, burst grouping, or multi-condition metadata filters.
+Imported cloud media is stored privately inside the app and can be batch-exported to a user-selected Storage Access Framework folder. The current UI does not yet provide perceptual similarity analysis, burst grouping, or multi-condition metadata filters.
 
 ## Build
 
