@@ -25,6 +25,8 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
     private var recordingName = "Recorded macro"
     private val recordedSteps = mutableListOf<MacroStep>()
     private var lastRecordedAt = 0L
+    private data class LoopFrame(val startIndex: Int, var remaining: Int)
+    private val loopFrames = mutableListOf<LoopFrame>()
 
     private val commands = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -114,11 +116,21 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
             val item = array.optJSONObject(index) ?: return@mapNotNull null
             val action = runCatching { MacroAction.valueOf(item.optString("action")) }.getOrNull()
                 ?: return@mapNotNull null
-            MacroStep(action, item.optString("value"), item.optDouble("x").toFloat(), item.optDouble("y").toFloat(),
-                item.optLong("delayMs", 500L).coerceIn(0L, 30_000L))
+            MacroStep(
+                action = action,
+                value = item.optString("value"),
+                x = item.optDouble("x").toFloat(),
+                y = item.optDouble("y").toFloat(),
+                x2 = item.optDouble("x2").toFloat(),
+                y2 = item.optDouble("y2").toFloat(),
+                delayMs = item.optLong("delayMs", 500L).coerceIn(0L, 30_000L),
+                repeatCount = item.optInt("repeatCount", 1).coerceIn(1, 100),
+                skipCount = item.optInt("skipCount", 1).coerceIn(0, 500),
+            )
         }
-        if (steps.isEmpty()) return
+        if (validateMacroSteps(steps) != null) return
         stepIndex = 0
+        loopFrames.clear()
         paused = false
         running = true
         handler.postDelayed({ executeNext() }, 2_000L)
@@ -149,15 +161,54 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
             MacroAction.TapText -> clickMatching(step.value, Match.TEXT, step.delayMs)
             MacroAction.TapDescription -> clickMatching(step.value, Match.DESCRIPTION, step.delayMs)
             MacroAction.TapViewId -> clickMatching(step.value, Match.VIEW_ID, step.delayMs)
-            MacroAction.TapCoordinates -> {
-                val path = Path().apply { moveTo(step.x, step.y) }
+            MacroAction.TapCoordinates, MacroAction.LongPressCoordinates, MacroAction.SwipeCoordinates -> {
+                val path = Path().apply {
+                    moveTo(step.x, step.y)
+                    if (step.action == MacroAction.SwipeCoordinates) lineTo(step.x2, step.y2)
+                }
+                val duration = when (step.action) {
+                    MacroAction.LongPressCoordinates -> 900L
+                    MacroAction.SwipeCoordinates -> 500L
+                    else -> 80L
+                }
                 val gesture = GestureDescription.Builder()
-                    .addStroke(GestureDescription.StrokeDescription(path, 0, 80))
+                    .addStroke(GestureDescription.StrokeDescription(path, 0, duration))
                     .build()
-                dispatchGesture(gesture, null, null)
-                scheduleNext(step.delayMs)
+                if (dispatchGesture(gesture, null, null)) scheduleNext(step.delayMs) else stopMacro()
+            }
+            MacroAction.IfTextExists, MacroAction.IfTextMissing -> {
+                val exists = textExists(step.value)
+                val condition = if (step.action == MacroAction.IfTextExists) exists else !exists
+                if (!condition) stepIndex = (stepIndex + step.skipCount).coerceAtMost(steps.size)
+                scheduleNext(0L)
+            }
+            MacroAction.LoopStart -> {
+                loopFrames += LoopFrame(stepIndex, step.repeatCount)
+                scheduleNext(0L)
+            }
+            MacroAction.LoopEnd -> {
+                val frame = loopFrames.lastOrNull()
+                if (frame == null) {
+                    stopMacro()
+                } else if (frame.remaining > 1) {
+                    frame.remaining--
+                    stepIndex = frame.startIndex
+                    scheduleNext(0L)
+                } else {
+                    loopFrames.removeAt(loopFrames.lastIndex)
+                    scheduleNext(0L)
+                }
             }
         }
+    }
+
+    private fun textExists(value: String): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val matches = root.findAccessibilityNodeInfosByText(value)
+        val exists = matches.isNotEmpty()
+        matches.forEach { it.recycle() }
+        if (matches.none { it === root }) root.recycle()
+        return exists
     }
 
     private enum class Match { TEXT, DESCRIPTION, VIEW_ID }
@@ -209,6 +260,7 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
         recording = false
         handler.removeCallbacksAndMessages(null)
         steps = emptyList()
+        loopFrames.clear()
         stepIndex = 0
     }
 
