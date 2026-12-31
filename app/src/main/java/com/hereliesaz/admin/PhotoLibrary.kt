@@ -30,8 +30,8 @@ data class DuplicateGroup(val sha256: String, val items: List<LocalMedia>)
 class PhotoLibrary(private val resolver: ContentResolver) {
     fun scan(includeVideos: Boolean = true): List<LocalMedia> {
         val result = mutableListOf<LocalMedia>()
-        query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, PhotoKind.Image, result)
-        if (includeVideos) query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, PhotoKind.Video, result)
+        runCatching { query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, PhotoKind.Image, result) }
+        if (includeVideos) runCatching { query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, PhotoKind.Video, result) }
         return result
     }
 
@@ -42,7 +42,7 @@ class PhotoLibrary(private val resolver: ContentResolver) {
             MediaStore.MediaColumns.MIME_TYPE,
             MediaStore.MediaColumns.SIZE,
             MediaStore.MediaColumns.DATE_MODIFIED,
-            MediaStore.MediaColumns.DATE_ADDED,
+            MediaStore.MediaColumns.DATE_TAKEN,
             MediaStore.MediaColumns.WIDTH,
             MediaStore.MediaColumns.HEIGHT,
         )
@@ -55,7 +55,7 @@ class PhotoLibrary(private val resolver: ContentResolver) {
         )?.use { cursor ->
             while (cursor.moveToNext()) {
                 val id = cursor.long(MediaStore.MediaColumns._ID) ?: continue
-                val taken = cursor.long(MediaStore.MediaColumns.DATE_ADDED)?.times(1000)
+                val taken = cursor.long(MediaStore.MediaColumns.DATE_TAKEN)
                 output += LocalMedia(
                     id = id,
                     uri = ContentUris.withAppendedId(collection, id),
