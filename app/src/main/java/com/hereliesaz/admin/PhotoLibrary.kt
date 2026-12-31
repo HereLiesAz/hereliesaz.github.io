@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.MediaStore
+import androidx.exifinterface.media.ExifInterface
 import java.security.MessageDigest
 
 enum class PhotoKind { Image, Video }
@@ -24,9 +25,14 @@ data class LocalMedia(
     val height: Int?,
     val sha256: String? = null,
     val perceptualHash: Long? = null,
+    val cameraMake: String? = null,
+    val cameraModel: String? = null,
+    val exifDateTime: String? = null,
 )
 
-enum class MediaSort { Newest, Oldest, Largest, Smallest, Name, Resolution }
+enum class MediaSort { Newest, Oldest, Largest, Smallest, Name, Resolution, Camera }
+enum class MediaKindFilter { All, Images, Videos }
+data class ExifFacts(val make: String?, val model: String?, val dateTimeOriginal: String?)
 
 data class DuplicateGroup(val sha256: String, val items: List<LocalMedia>)
 data class SimilarPair(val first: LocalMedia, val second: LocalMedia, val distance: Int)
@@ -75,6 +81,20 @@ class PhotoLibrary(private val resolver: ContentResolver) {
                 )
             }
         }
+    }
+
+    fun readExif(item: LocalMedia): ExifFacts? {
+        if (item.kind != PhotoKind.Image) return null
+        return runCatching {
+            resolver.openInputStream(item.uri)?.use { input ->
+                val exif = ExifInterface(input)
+                ExifFacts(
+                    make = exif.getAttribute(ExifInterface.TAG_MAKE)?.trim()?.takeIf { it.isNotEmpty() },
+                    model = exif.getAttribute(ExifInterface.TAG_MODEL)?.trim()?.takeIf { it.isNotEmpty() },
+                    dateTimeOriginal = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL),
+                )
+            }
+        }.getOrNull()
     }
 
     fun hash(item: LocalMedia): String? = runCatching {
@@ -197,11 +217,12 @@ fun sortLocalMedia(items: List<LocalMedia>, sort: MediaSort, descending: Boolean
         MediaSort.Smallest -> compareBy { it.sizeBytes }
         MediaSort.Name -> compareBy<LocalMedia> { it.name.lowercase() }
         MediaSort.Resolution -> compareBy { (it.width ?: 0).toLong() * (it.height ?: 0).toLong() }
+        MediaSort.Camera -> compareBy<LocalMedia> { listOfNotNull(it.cameraMake, it.cameraModel).joinToString(" ").lowercase() }
     }
     val descendingOrder = when (sort) {
         MediaSort.Newest, MediaSort.Largest, MediaSort.Resolution -> true
         MediaSort.Oldest, MediaSort.Smallest -> false
-        MediaSort.Name -> descending
+        MediaSort.Name, MediaSort.Camera -> descending
     }
     val orderedComparator = if (descendingOrder) comparator.reversed() else comparator
     return items.sortedWith(
@@ -215,6 +236,7 @@ private fun sortValueKnown(item: LocalMedia, sort: MediaSort): Long = when (sort
     MediaSort.Largest, MediaSort.Smallest -> item.sizeBytes.takeIf { it > 0 } ?: 0L
     MediaSort.Resolution -> (item.width ?: 0).toLong() * (item.height ?: 0).toLong()
     MediaSort.Name -> if (item.name.isBlank()) 0L else 1L
+    MediaSort.Camera -> if (item.cameraMake.isNullOrBlank() && item.cameraModel.isNullOrBlank()) 0L else 1L
 }
 
 
@@ -227,3 +249,31 @@ fun <T> groupExactHashes(items: List<Pair<T, String?>>): List<List<T>> =
 
 
 fun perceptualDistance(first: Long, second: Long): Int = java.lang.Long.bitCount(first xor second)
+
+
+fun filterLocalMedia(
+    items: List<LocalMedia>,
+    search: String = "",
+    kind: MediaKindFilter = MediaKindFilter.All,
+    camera: String = "",
+    minBytes: Long? = null,
+    maxBytes: Long? = null,
+    minPixelArea: Long? = null,
+): List<LocalMedia> {
+    val query = search.trim().lowercase()
+    val cameraQuery = camera.trim().lowercase()
+    return items.filter { item ->
+        val searchable = listOfNotNull(item.name, item.mimeType, item.cameraMake, item.cameraModel)
+            .joinToString(" ").lowercase()
+        val cameraName = listOfNotNull(item.cameraMake, item.cameraModel).joinToString(" ").lowercase()
+        val pixels = (item.width ?: 0).toLong() * (item.height ?: 0).toLong()
+        (query.isEmpty() || searchable.contains(query)) &&
+            (cameraQuery.isEmpty() || cameraName.contains(cameraQuery)) &&
+            (kind == MediaKindFilter.All ||
+                (kind == MediaKindFilter.Images && item.kind == PhotoKind.Image) ||
+                (kind == MediaKindFilter.Videos && item.kind == PhotoKind.Video)) &&
+            (minBytes == null || item.sizeBytes >= minBytes) &&
+            (maxBytes == null || item.sizeBytes <= maxBytes) &&
+            (minPixelArea == null || pixels >= minPixelArea)
+    }
+}
