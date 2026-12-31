@@ -86,10 +86,8 @@ class PhotoLibrary(private val resolver: ContentResolver) {
     }.getOrNull()
 
     fun exactDuplicates(items: List<LocalMedia>): List<DuplicateGroup> =
-        items.filter { it.sha256 != null }
-            .groupBy { it.sha256!! }
-            .filterValues { it.size > 1 }
-            .map { (hash, matches) -> DuplicateGroup(hash, matches) }
+        groupExactHashes(items.map { it to it.sha256 })
+            .map { matches -> DuplicateGroup(matches.first().sha256!!, matches) }
             .sortedByDescending { group -> group.items.sumOf { it.sizeBytes } }
 
     private fun Cursor.string(column: String): String? {
@@ -132,3 +130,11 @@ private fun sortValueKnown(item: LocalMedia, sort: MediaSort): Long = when (sort
     MediaSort.Resolution -> (item.width ?: 0).toLong() * (item.height ?: 0).toLong()
     MediaSort.Name -> if (item.name.isBlank()) 0L else 1L
 }
+
+
+fun <T> groupExactHashes(items: List<Pair<T, String?>>): List<List<T>> =
+    items.filter { !it.second.isNullOrBlank() }
+        .groupBy { it.second!! }
+        .values
+        .filter { it.size > 1 }
+        .map { matches -> matches.map { it.first } }
