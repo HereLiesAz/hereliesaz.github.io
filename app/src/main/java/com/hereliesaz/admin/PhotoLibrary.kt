@@ -95,7 +95,7 @@ class PhotoLibrary(private val resolver: ContentResolver) {
             .map { matches -> DuplicateGroup(matches.first().sha256!!, matches) }
             .sortedByDescending { group -> group.items.sumOf { it.sizeBytes } }
 
-    fun perceptualHash(item: LocalMedia): Long? {
+    fun perceptualHash(item: LocalMedia): Long? = runCatching {
         if (item.kind != PhotoKind.Image) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         val boundsStream = resolver.openInputStream(item.uri) ?: return null
@@ -121,8 +121,8 @@ class PhotoLibrary(private val resolver: ContentResolver) {
             }
         }
         scaled.recycle()
-        return hash
-    }
+        hash
+    }.getOrNull()
 
     fun similarPairs(items: List<LocalMedia>, maxDistance: Int = 6): List<SimilarPair> {
         val candidates = HashSet<Long>()
