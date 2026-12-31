@@ -18,6 +18,7 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var steps = emptyList<MacroStep>()
     private var stepIndex = 0
+    private var executedSteps = 0
     private var paused = false
     private var running = false
     private var targetPackage = "com.google.android.apps.photos"
@@ -130,6 +131,7 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
         }
         if (validateMacroSteps(steps) != null) return
         stepIndex = 0
+        executedSteps = 0
         loopFrames.clear()
         paused = false
         running = true
@@ -138,6 +140,11 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
 
     private fun executeNext() {
         if (!running || paused) return
+        executedSteps++
+        if (executedSteps > 10_000) {
+            stopMacro()
+            return
+        }
         if (stepIndex >= steps.size) {
             stopMacro()
             return
@@ -174,7 +181,7 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
                 val gesture = GestureDescription.Builder()
                     .addStroke(GestureDescription.StrokeDescription(path, 0, duration))
                     .build()
-                if (dispatchGesture(gesture, null, null)) scheduleNext(step.delayMs) else stopMacro()
+                if (dispatchGesture(gesture, null, null)) scheduleNext(duration + step.delayMs) else stopMacro()
             }
             MacroAction.IfTextExists, MacroAction.IfTextMissing -> {
                 val exists = textExists(step.value)
@@ -262,6 +269,7 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
         steps = emptyList()
         loopFrames.clear()
         stepIndex = 0
+        executedSteps = 0
     }
 
     companion object {
