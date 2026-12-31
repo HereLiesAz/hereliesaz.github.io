@@ -115,7 +115,8 @@ class PhotoLibrary(private val resolver: ContentResolver) {
             .map { matches -> DuplicateGroup(matches.first().sha256!!, matches) }
             .sortedByDescending { group -> group.items.sumOf { it.sizeBytes } }
 
-    fun perceptualHash(item: LocalMedia): Long? = runCatching {
+    fun perceptualHash(item: LocalMedia): Long? {
+        return runCatching {
         if (item.kind != PhotoKind.Image) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         val boundsStream = resolver.openInputStream(item.uri) ?: return null
@@ -142,7 +143,8 @@ class PhotoLibrary(private val resolver: ContentResolver) {
         }
         scaled.recycle()
         hash
-    }.getOrNull()
+        }.getOrNull()
+    }
 
     fun similarPairs(items: List<LocalMedia>, maxDistance: Int = 6): List<SimilarPair> {
         val candidates = HashSet<Long>()
@@ -168,14 +170,14 @@ class PhotoLibrary(private val resolver: ContentResolver) {
             val first = items[firstIndex]
             val second = items[secondIndex]
             val distance = perceptualDistance(first.perceptualHash!!, second.perceptualHash!!)
-            if (distance <= maxDistance) SimilarPair(first, second, distance) else null
+            if (distance <= maxDistance && first.sha256 != second.sha256) SimilarPair(first, second, distance) else null
         }.sortedBy { it.distance }
     }
 
     fun burstGroups(items: List<LocalMedia>, windowMillis: Long = 1_500L): List<BurstGroup> {
         val dated = items.filter { it.kind == PhotoKind.Image }
             .mapNotNull { item ->
-                val timestamp = item.takenMillis ?: item.modifiedSeconds.takeIf { it > 0 }?.times(1000)
+                val timestamp = item.takenMillis
                 timestamp?.takeIf { it > 0 }?.let { it to item }
             }.sortedBy { it.first }
         val groups = mutableListOf<BurstGroup>()
