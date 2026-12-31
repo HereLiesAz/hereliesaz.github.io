@@ -898,6 +898,9 @@ def main(argv: list[str]) -> int:
     if args.limit is not None:
         images = images[: args.limit]
     if not images:
+        if args.pending is not None:
+            print("[i] no pending images; nothing to bake")
+            return 0
         print(f"[!] no images to bake in {args.input}", file=sys.stderr)
         return 1
 
