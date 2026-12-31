@@ -112,14 +112,19 @@ fun sortLocalMedia(items: List<LocalMedia>, sort: MediaSort, descending: Boolean
         MediaSort.Oldest -> compareBy<LocalMedia> { it.takenMillis ?: (it.modifiedSeconds * 1000) }
         MediaSort.Largest -> compareBy { it.sizeBytes }
         MediaSort.Smallest -> compareBy { it.sizeBytes }
-        MediaSort.Name -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+        MediaSort.Name -> compareBy<LocalMedia> { it.name.lowercase() }
         MediaSort.Resolution -> compareBy { (it.width ?: 0).toLong() * (it.height ?: 0).toLong() }
     }
-    return ordered.sortedWith(compareBy<LocalMedia> { sortValueKnown(it, sort) == 0L }.thenComparator { a, b ->
-        val primary = if (sort == MediaSort.Oldest || sort == MediaSort.Smallest) comparator.compare(a, b)
-            else if (descending) comparator.reversed().compare(a, b) else comparator.compare(a, b)
-        primary
-    })
+    val descendingOrder = when (sort) {
+        MediaSort.Newest, MediaSort.Largest, MediaSort.Resolution -> true
+        MediaSort.Oldest, MediaSort.Smallest -> false
+        MediaSort.Name -> descending
+    }
+    val orderedComparator = if (descendingOrder) comparator.reversed() else comparator
+    return items.sortedWith(
+        compareBy<LocalMedia> { sortValueKnown(it, sort) == 0L }
+            .thenComparator { first, second -> orderedComparator.compare(first, second) },
+    )
 }
 
 private fun sortValueKnown(item: LocalMedia, sort: MediaSort): Long = when (sort) {
