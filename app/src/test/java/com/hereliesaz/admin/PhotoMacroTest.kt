@@ -36,6 +36,11 @@ class PhotoMacroTest {
         assertNotNull(validateMacroSteps(listOf(MacroStep(MacroAction.IfTextExists, "Done", skipCount = 1), MacroStep(MacroAction.LoopStart), MacroStep(MacroAction.LoopEnd))))
     }
 
+    @Test fun perceptualDistanceCountsChangedBits() {
+        assertEquals(0, perceptualDistance(0L, 0L))
+        assertEquals(3, perceptualDistance(0b1011L, 0b0100L))
+    }
+
     @Test fun exactDuplicateGroupsRequireMatchingHashes() {
         val groups = groupExactHashes(
             listOf("a.jpg" to "same", "b.jpg" to "same", "different.jpg" to "other", "unknown.jpg" to null),
