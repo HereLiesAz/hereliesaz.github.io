@@ -1143,6 +1143,12 @@ private fun formatBytes(bytes: Long): String =
     var burstGroups by remember { mutableStateOf<List<BurstGroup>>(emptyList()) }
     var macros by remember { mutableStateOf(MacroStore(context).all()) }
     var sort by remember { mutableStateOf(MediaSort.Newest) }
+    var mediaSearch by remember { mutableStateOf("") }
+    var cameraFilter by remember { mutableStateOf("") }
+    var kindFilter by remember { mutableStateOf(MediaKindFilter.All) }
+    var minBytesFilter by remember { mutableStateOf("") }
+    var maxBytesFilter by remember { mutableStateOf("") }
+    var minPixelsFilter by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Local media has not been indexed.") }
     var macroName by remember { mutableStateOf("Google Photos review") }
@@ -1157,6 +1163,15 @@ private fun formatBytes(bytes: Long): String =
     var y2Text by remember { mutableStateOf("300") }
     var selectedAction by remember { mutableStateOf(MacroAction.TapText) }
     var editorSteps by remember { mutableStateOf<List<MacroStep>>(emptyList()) }
+    val filteredMedia = filterLocalMedia(
+        items = media,
+        search = mediaSearch,
+        kind = kindFilter,
+        camera = cameraFilter,
+        minBytes = minBytesFilter.toLongOrNull(),
+        maxBytes = maxBytesFilter.toLongOrNull(),
+        minPixelArea = minPixelsFilter.toLongOrNull(),
+    )
     val macroActions = listOf(
         MacroAction.TapText, MacroAction.TapDescription, MacroAction.TapViewId,
         MacroAction.TapCoordinates, MacroAction.SwipeCoordinates, MacroAction.LongPressCoordinates,
@@ -1328,9 +1343,13 @@ private fun formatBytes(bytes: Long): String =
                 val indexed = withContext(Dispatchers.IO) {
                     library.scan(includeImages = imageGranted, includeVideos = videoGranted).let { found ->
                         if (hashFiles) found.map { item ->
+                            val exif = library.readExif(item)
                             item.copy(
                                 sha256 = library.hash(item),
                                 perceptualHash = library.perceptualHash(item),
+                                cameraMake = exif?.make,
+                                cameraModel = exif?.model,
+                                exifDateTime = exif?.dateTimeOriginal,
                             )
                         } else found
                     }
@@ -1418,9 +1437,27 @@ private fun formatBytes(bytes: Long): String =
                 )
             }
         }
+        Text("Filters", style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(mediaSearch, { mediaSearch = it }, label = { Text("name, file type or metadata contains") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(cameraFilter, { cameraFilter = it }, label = { Text("camera make/model contains") }, modifier = Modifier.fillMaxWidth())
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            MediaKindFilter.entries.forEach { option ->
+                FilterChip(
+                    selected = kindFilter == option,
+                    onClick = { kindFilter = option },
+                    label = { Text(option.name.lowercase()) },
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(minBytesFilter, { minBytesFilter = it.filter(Char::isDigit) }, label = { Text("min bytes") }, modifier = Modifier.weight(1f))
+            OutlinedTextField(maxBytesFilter, { maxBytesFilter = it.filter(Char::isDigit) }, label = { Text("max bytes") }, modifier = Modifier.weight(1f))
+        }
+        OutlinedTextField(minPixelsFilter, { minPixelsFilter = it.filter(Char::isDigit) }, label = { Text("minimum pixel area") }, modifier = Modifier.fillMaxWidth())
+        Text("Camera metadata is read from image EXIF during scan + hash + similarity.", color = Ink.copy(alpha = 0.55f))
         if (media.isNotEmpty()) {
             val groups = media.filter { it.sha256 != null }.groupBy { it.sha256!! }.filterValues { it.size > 1 }
-            Text("${media.size} media items · ${groups.size} exact duplicate groups", color = Good)
+            Text("${filteredMedia.size} shown / ${media.size} indexed · ${groups.size} exact duplicate groups", color = Good)
             if (similarPairs.isNotEmpty()) {
                 Text("Visually similar candidates (not automatically removed)", style = MaterialTheme.typography.titleMedium)
                 similarPairs.take(50).forEach { pair ->
@@ -1430,7 +1467,7 @@ private fun formatBytes(bytes: Long): String =
             if (burstGroups.isNotEmpty()) {
                 Text("${burstGroups.size} burst groups detected by capture-time proximity.", color = Ink.copy(alpha = 0.72f))
             }
-            media.take(100).forEach { item ->
+            filteredMedia.take(100).forEach { item ->
                 Column(Modifier.fillMaxWidth().border(1.dp, Ink.copy(alpha = 0.18f)).padding(8.dp)) {
                     Text(item.name)
                     Text(
@@ -1439,6 +1476,10 @@ private fun formatBytes(bytes: Long): String =
                         color = Ink.copy(alpha = 0.62f),
                     )
                     Text(item.sha256?.take(16) ?: "not hashed", color = Ink.copy(alpha = 0.45f))
+                    if (!item.cameraMake.isNullOrBlank() || !item.cameraModel.isNullOrBlank()) {
+                        Text(listOfNotNull(item.cameraMake, item.cameraModel).joinToString(" "), color = Ink.copy(alpha = 0.55f))
+                    }
+                    item.exifDateTime?.let { Text("EXIF: " + it, color = Ink.copy(alpha = 0.45f)) }
                 }
             }
             if (media.size > 100) Text("Showing first 100 items. Analysis covers the full indexed set.")
