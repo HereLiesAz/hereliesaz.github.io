@@ -46,7 +46,9 @@ import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -1197,10 +1199,11 @@ private fun formatBytes(bytes: Long): String =
     }
     var pendingPickerSessionId by remember { mutableStateOf(GooglePickerSessionStore(context).load()) }
     var resumePendingPicker by remember { mutableStateOf(false) }
+    var pickerImportJob by remember { mutableStateOf<Job?>(null) }
     val authorizationClient = remember(context) { Identity.getAuthorizationClient(context) }
 
     fun importGooglePhotos(accessToken: String, resumePending: Boolean = false) {
-        scope.launch {
+        pickerImportJob = scope.launch {
             googleBusy = true
             googleDownloads = java.io.File(context.filesDir, "google-photos").listFiles()
                 ?.filter { it.isFile }?.map { it.name }.orEmpty()
@@ -1261,11 +1264,15 @@ private fun formatBytes(bytes: Long): String =
                 store.clear()
                 pendingPickerSessionId = null
                 googleStatus = "Imported ${selected.size} selected item(s); downloaded ${downloadedNow} new file(s)."
+            } catch (cancelled: CancellationException) {
+                googleStatus = "Picker import paused. The current session is retained for resume."
+                throw cancelled
             } catch (error: Exception) {
                 googleStatus = "Google Photos import failed: ${error.message ?: "unknown error"}. " +
                     if (pendingPickerSessionId != null) "The Picker session is retained; use resume to retry." else ""
             } finally {
                 googleBusy = false
+                pickerImportJob = null
             }
         }
     }
@@ -1451,6 +1458,9 @@ private fun formatBytes(bytes: Long): String =
             ) { Text("resume pending Google Photos selection") }
         }
         StatusText(googleStatus)
+        if (pickerImportJob != null) {
+            TextButton(onClick = { pickerImportJob?.cancel() }) { Text("cancel import (resume later)") }
+        }
         if (googleDownloads.isNotEmpty()) {
             Text("Imported files", style = MaterialTheme.typography.titleMedium)
             googleDownloads.forEach { name -> Text(name, color = Ink.copy(alpha = 0.72f)) }
