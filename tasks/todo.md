@@ -1,0 +1,40 @@
+# Android Photo Automation Studio
+
+## Scope
+
+Implement inside the native Kotlin/Jetpack Compose app under `app/` only. Do not modify the web admin. Preserve all existing artwork, dedup workflow, add, site, settings, updater, and draft behavior.
+
+The feature combines:
+- A reusable Android accessibility-driven macro engine with a floating overlay that can be shown over Google Photos and other apps.
+- A Google Photos Picker API integration using Google's documented OAuth scope and session flow.
+- Local media import, indexing, metadata sorting, exact and perceptual duplicate analysis, and bulk export.
+- Explicit safety gates for destructive actions and clear handling of unavailable permissions/API configuration.
+
+Google Photos API boundary: Picker sessions expose only items explicitly selected by the user. They do not enumerate the entire Google Photos account. Use the existing Android Photo Picker / MediaStore for device-local media. Do not scrape private Google endpoints or bypass Google's authorization/session model. Picker download URLs expire; download selected content promptly and persist it locally.
+
+## Design
+
+- Add a dedicated `photos` destination without repurposing the existing repository artwork `dedup` workflow.
+- Keep macro definitions local and versioned. Macro actions are semantic-first (accessibility node text/view ID/content description), with coordinate actions as an explicit fallback.
+- Accessibility service performs actions only while enabled by the user in Android Settings. Overlay permission is separately requested with `ACTION_MANAGE_OVERLAY_PERMISSION`.
+- Macro playback has a floating pause/stop control, a hard execution-step limit, and a bounded execution log. Destructive delete/trash actions are not implemented.
+- Root is not used or required. Accessibility and overlay permissions are the only privileged device capabilities in this implementation.
+- Google Identity Services authorizes through an Android OAuth client registered in Google Cloud for the app package and signing-certificate SHA-1. No client secret is embedded in the APK. Keep Google credentials separate from the GitHub PAT.
+- Store imported bytes in app-private storage first. Export via the Storage Access Framework. Do not modify source files. Google Picker's documented download transformations are not guaranteed bit-for-bit originals.
+- Process media incrementally with bounded memory. SHA-256 for exact duplicates; perceptual hashes are candidate grouping only and must never auto-delete. EXIF/video metadata is best-effort and missing values remain unknown.
+
+## Work plan
+
+- [x] Read repository instructions, Android architecture, existing tests, and current main head. Checked for prior task/lesson docs; no lessons file exists.
+- [x] Add architecture notes and the dedicated photos destination while preserving existing tabs.
+- [x] Implement accessibility service, overlay permission flow, draggable floating panel, macro model/store/editor/recorder/playback, semantic and coordinate gestures, conditional steps, bounded nested loops, pause/stop, and bounded execution logs.
+- [x] Implement Google Identity authorization and Picker session create-poll-list-download flow with pagination, transient download retries, persisted session/item progress, resumable cancellation and app-private imports.
+- [x] Implement local MediaStore inventory, EXIF camera metadata, multi-condition filtering, sorting, streaming SHA-256 exact matching, sampled perceptual hashing and capture-time burst grouping.
+- [x] Add SAF folder selection and batch export of imported Google Photos files. Retry/resume and cancellation remain.
+- [x] Add unit tests for macro action modeling, loop/conditional validation, exact-hash grouping, and perceptual Hamming distance. Sorting/filtering and Picker response tests remain.
+- [x] Update `docs/ANDROID_ADMIN.md` with permissions, OAuth setup, API limitations, macro safety, and build instructions.
+- [ ] Run `./gradlew testDebugUnitTest`, `./gradlew assembleDebug`, and `npm run verify`; inspect the full diff against `main`. A GitHub Actions build check is needed because this session has no local Android SDK/Gradle runtime.
+
+## Results review
+
+Initial native implementation is on draft PR #99. It includes the photos destination, MediaStore/EXIF scanner, SHA-256 and perceptual duplicate candidates, burst grouping, combined filters, Google Photos Picker OAuth/session/download client, SAF batch export, accessibility macro editor/recorder/player, overlay pause/stop controls, and execution logs. The first CI attempt exposed a pre-existing Compose shape type error; the theme now uses zero-radius RoundedCornerShape values. Verification of the current head is queued. Known incomplete scope: Picker API error-path coverage and physical-device testing are still required.

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="index,follow">
+  <title>Privacy Policy | HereLiesAz Admin</title>
+  <style>
+    :root { color-scheme: dark; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: #090909; color: #e8e5dc; }
+    body { max-width: 52rem; margin: 0 auto; padding: 3rem 1.25rem 5rem; line-height: 1.7; }
+    h1, h2 { line-height: 1.2; font-weight: 600; }
+    h1 { font-size: clamp(2rem, 6vw, 3rem); }
+    h2 { margin-top: 2.5rem; font-size: 1.15rem; }
+    a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: .2em; }
+    .muted { color: #aaa69b; }
+    li { margin: .5rem 0; }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="muted">HERE LIES AZ / ANDROID ADMIN</p>
+    <h1>Privacy Policy</h1>
+    <p class="muted">Effective date: December 31, 2026</p>
+
+    <p>This policy describes how the HereLiesAz Admin Android application ("the app") handles information, including when you use its device photo-management tools, Google Photos Picker import, and accessibility-based macro automation.</p>
+
+    <h2>Summary</h2>
+    <ul>
+      <li>Photo inventory, duplicate analysis, macro definitions, and execution logs are processed and stored locally on your device.</li>
+      <li>Google Photos media is accessed only after you sign in and explicitly select items in the Google Photos Picker.</li>
+      <li>The app does not operate a developer-operated backend for photo uploads, analytics, advertising, or sale of personal information.</li>
+      <li>When you use repository administration features, the app communicates directly with GitHub and Google services as needed to perform the requested operation.</li>
+    </ul>
+
+    <h2>Information processed on your device</h2>
+    <p>If you grant the relevant Android permissions, the app can inspect media that Android makes available to it. Depending on the files and Android permissions granted, this can include image and video files, filenames, MIME types, file sizes, dimensions, modified or capture dates, and available EXIF camera make/model metadata. The app can calculate file hashes and visual-similarity fingerprints to identify exact or likely duplicate media.</p>
+    <p>Photo inventory results, imported media, macro definitions, and macro execution logs are stored in the app's private storage unless you explicitly export media to a folder using Android's system file picker. The app does not automatically delete or modify your photos.</p>
+
+    <h2>Google Photos Picker</h2>
+    <p>When you choose to connect and import from Google Photos, Google authentication is used to authorize the Google Photos Picker API. The app requests the <code>photospicker.mediaitems.readonly</code> scope. You select the items in Google's picker interface; the app cannot use this permission to enumerate your entire Google Photos library.</p>
+    <p>Selected media is downloaded by the app and stored in its private app storage. Google controls the sign-in and Picker experience and processes information under its own privacy terms. The app does not receive your Google password. Google's Picker API may provide processed download versions rather than bit-for-bit originals, and image downloads may omit location metadata.</p>
+
+    <h2>Accessibility and macro automation</h2>
+    <p>If you enable the app's accessibility service, Android allows it to inspect accessibility information exposed by the foreground app and perform actions you configure, such as taps, swipes, and navigation. The service uses this access to record and replay your macros. Macro steps may contain visible text, content descriptions, view identifiers, coordinates, and timing information. Macro execution logs are stored locally.</p>
+    <p>The optional floating overlay permission is used to display macro pause, resume, and stop controls over another app. Accessibility and overlay access are powerful permissions. Enable them only when you intend to use automation, and disable them in Android Settings when they are no longer needed. Macro automation is not a substitute for reviewing actions before running them.</p>
+
+    <h2>Repository administration and external services</h2>
+    <p>Other app features may communicate directly with GitHub to read repository data, stage or submit changes, and dispatch workflows. If you configure a GitHub personal access token, it is stored using Android Keystore-backed encryption and sent to GitHub for the operations you request. Google services are contacted for Google sign-in and Picker operations. These providers receive information according to the requests you initiate and their respective privacy policies.</p>
+    <p>The app does not send photo-library contents, photo hashes, macro recordings, or local execution logs to GitHub as part of the photo-management features.</p>
+
+    <h2>Sharing, sale, and advertising</h2>
+    <p>The app does not sell personal information, use photo content for advertising, or provide photo-library contents to data brokers. It does not include app-operated advertising or analytics collection. Information is shared with Google or GitHub only as needed for the service operation you initiate, and with a destination you choose when you explicitly export files.</p>
+
+    <h2>Retention and deletion</h2>
+    <p>Locally stored imports, macro definitions, and logs remain on the device until you delete them, clear the app's data, or uninstall the app. Exported files are controlled by the destination you selected and may need to be deleted separately. Google and GitHub retain information they process under their own policies and settings.</p>
+
+    <h2>Permissions and your choices</h2>
+    <p>You can deny or revoke media, accessibility, and overlay permissions in Android Settings. You can disconnect or revoke Google access through your Google Account's third-party connections settings. You can revoke a GitHub token in GitHub settings. Revoking a permission or provider authorization may disable the corresponding app feature.</p>
+
+    <h2>Children</h2>
+    <p>The app is an administrative utility and is not designed for children. It is not intended to knowingly collect personal information from children.</p>
+
+    <h2>Security</h2>
+    <p>The app uses Android app-private storage for local data and Android Keystore-backed encryption for configured GitHub credentials. No method of storage or transmission is completely secure. Keep your device and operating system updated and protect access to your device.</p>
+
+    <h2>Changes to this policy</h2>
+    <p>This policy may be updated when app functionality or data handling changes. The effective date above will be revised when a material update is made.</p>
+
+    <h2>Contact</h2>
+    <p>For privacy questions about this app, contact the repository owner through <a href="https://github.com/HereLiesAz">the HereLiesAz GitHub profile</a>.</p>
+  </main>
+</body>
+</html>

@@ -10,7 +10,7 @@ The GitHub PAT is encrypted at rest with Android Keystore (AES/GCM). The app tal
 
 The web admin remains available as a fallback until explicitly retired.
 
-Tabs: **paintings**, **dedup**, **add**, **site**, **settings** (the web admin's tabs are paintings, add, site, settings).
+Tabs: **paintings**, **dedup**, **photos**, **add**, **site**, **settings**. The **photos** destination is a device-local media and automation workspace; it does not alter the repository artwork dedup workflow.
 
 ## Where the work runs
 
@@ -36,6 +36,43 @@ Long-press a photo to start selection, then tap additional photos. **Bake N unba
 **add** can pick multiple images, which are copied into the persistent local draft. **choose photos** opens Android’s image-only Photo Picker, including Google Photos cloud images when enabled as the device’s cloud media provider. The app requests persistent read access to the selected URIs, not the entire photo library. **browse files** retains the document browser, also used as an AndroidX fallback. **Submit All** commits that batch to `admin-staging`; **Publish Site** is the separate flow for staged changes: it dispatches `publish_admin_staging.yml`, which bakes the staged additions, processes the removals, merges `admin-staging` into `main` and resets staging. Locally staged files cannot be selected for a direct bake until they have been submitted to the repository.
 
 The **dedup** tab dispatches `dedup_scan.yml` (read-only, runs `scripts/dedup_scan.py`) and reads artifacts from the actual central `HereLiesAz/workflows` execution rather than the target repository hand-off. The request UUID must match the report artifact name exactly. The token needs Actions read access to the central repository in addition to dispatch access to the target. Missing requested reports time out after 45 minutes, and access errors are surfaced. The scan itself changes nothing; removals you pick from the report are staged like any other change.
+
+
+## Photo Automation Studio
+
+The native **photos** destination combines device-local media indexing with a reusable accessibility macro system.
+
+### Device media inventory
+
+- Requests Android media permissions at runtime. Android 14+ supports partial photo/video access; the inventory only includes media Android makes visible to this app.
+- Scans image and video MediaStore collections, recording filename, MIME type, file size, modified/capture time and dimensions.
+- **Scan + hash + similarity** streams each selected media file through SHA-256 in bounded memory and computes a sampled 64-bit difference hash for images. Exact duplicate groups use matching SHA-256 hashes; visually similar pairs use a Hamming-distance threshold and are suggestions only. No files are deleted or changed.
+- Burst groups are inferred from adjacent image capture times within 1.5 seconds. This is a heuristic, not a guarantee that every group is a camera burst.
+- Sorts by date, size, name, pixel area and EXIF camera make/model. Filters can combine name/MIME/metadata search, image-vs-video, camera text, minimum/maximum bytes and minimum pixel area. Media that lacks a value remains unknown rather than being treated as a real zero-sized or zero-date asset.
+- Local scan is not a complete Google Photos cloud-library index. Cloud items must be selected through the Picker flow.
+
+### Google Photos Picker
+
+The app uses Google Identity Services' Android AuthorizationClient to request only the Google Photos Picker media-items-readonly scope. It creates a Picker session, opens the returned pickerUri, polls the session, follows media-item pagination, downloads selected bytes, then deletes the session after successful import.
+
+Google Cloud setup is required before this feature can authorize:
+1. Create or select a Google Cloud project and enable the **Google Photos Picker API**.
+2. Configure the OAuth consent screen. Add your Google account as a test user while the app is in testing mode.
+3. Run ./gradlew signingReport to obtain the debug SHA-1 fingerprint. Create an **Android OAuth client** for package com.hereliesaz.admin and register the SHA-1 certificate fingerprints used to sign the installed APK (debug and release keys differ).
+4. Install a build signed by one of those registered certificates and use **connect + import from Google Photos** in the photos destination.
+
+The Picker API does **not** enumerate the entire account. It only returns items explicitly selected in the Google Photos picker. Picker media download URLs expire after 60 minutes, so the app downloads them immediately into app-private files/google-photos storage. Transient download failures are retried, session IDs and completed item IDs are persisted, and an interrupted import can be cancelled and resumed after reauthorization. Google documents image downloads with the =d parameter (which omits location metadata) and video downloads with the =dv parameter (a high-quality transcoded video). Those semantics mean the API cannot promise bit-for-bit originals or preservation of GPS metadata. See [Google Picker API authorization](https://developers.google.com/photos/overview/authorization), [session lifecycle](https://developers.google.com/photos/picker/guides/sessions), and [media download parameters](https://developers.google.com/photos/picker/guides/media-items).
+
+### Accessibility macros and overlay
+
+- Enable **HereLiesAz Admin Macro Service** under Android Settings → Accessibility. This grants access to accessibility node labels/view IDs and click/gesture actions in apps you target.
+- Grant **Display over other apps** from the photos destination to show the floating pause/resume and stop panel over Google Photos.
+- Start recording with the target package (Google Photos defaults to com.google.android.apps.photos), switch to that app and click through the workflow, then return to the admin app and stop/save. The recorder stores semantic text, content-description and view-ID click actions plus approximate delays.
+- Saved macros can be replayed against their configured target package. Playback launches that app, waits briefly for the handoff, and stops if the foreground package changes or a semantic target cannot be found.
+- The multi-step editor supports semantic taps, coordinate taps, long presses, swipes, back, waits, text-presence conditions and bounded nested loops. Macro validation rejects unbalanced loops, invalid targets and unsafe conditional jumps; playback has a hard step-count cap. Destructive delete/trash actions are intentionally absent. The floating panel can pause/resume or stop playback, and a bounded local execution log records macro lifecycle and failures.
+- Accessibility and overlay access are powerful permissions. They are opt-in through Android Settings and should remain enabled only while using automation. The current implementation does not require root and does not attempt to bypass Google Photos account/API restrictions.
+
+Imported cloud media is stored privately inside the app and can be batch-exported to a user-selected Storage Access Framework folder. The current UI does not yet provide multi-condition metadata filters or resumable imports after a failed download.
 
 ## Build
 

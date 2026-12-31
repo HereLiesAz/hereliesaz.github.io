@@ -1,9 +1,16 @@
 package com.hereliesaz.admin
 
+import android.Manifest
+import android.app.Activity
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -27,7 +34,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -35,6 +42,17 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 
 // Mirrors src/tokens.css (--ink, --field); scripts/verify-tokens.mjs fails the
 // build if they drift. Bone ink on black, no hues: failure and success are
@@ -59,11 +77,11 @@ private val Good = Ink
         // Square corners, like the web admin; Material3's pills and 28 dp dialogs
         // are not part of this design (AESTHETIC.md §3).
         shapes = Shapes(
-            extraSmall = RectangleShape,
-            small = RectangleShape,
-            medium = RectangleShape,
-            large = RectangleShape,
-            extraLarge = RectangleShape,
+            extraSmall = RoundedCornerShape(0.dp),
+            small = RoundedCornerShape(0.dp),
+            medium = RoundedCornerShape(0.dp),
+            large = RoundedCornerShape(0.dp),
+            extraLarge = RoundedCornerShape(0.dp),
         ),
         content = content,
     )
@@ -222,6 +240,7 @@ private fun tabLabel(tab: AdminTab): String = when (tab) {
                 AdminTab.Add -> AddPaintingScreen(vm)
                 AdminTab.Site -> SiteContentScreen(vm)
                 AdminTab.Settings -> TokenScreen(vm)
+                AdminTab.Photos -> PhotoAutomationScreen()
             }
         }
     }
@@ -1115,4 +1134,599 @@ private fun formatBytes(bytes: Long): String =
 @Composable private fun OpenLinkButton(label: String, url: String) {
     val context = LocalContext.current
     OutlinedButton({ context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }) { Text(label) }
+}
+
+
+@Composable private fun PhotoAutomationScreen() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var media by remember { mutableStateOf<List<LocalMedia>>(emptyList()) }
+    var similarPairs by remember { mutableStateOf<List<SimilarPair>>(emptyList()) }
+    var burstGroups by remember { mutableStateOf<List<BurstGroup>>(emptyList()) }
+    var macros by remember { mutableStateOf(MacroStore(context).all()) }
+    var macroLogs by remember { mutableStateOf(MacroStore(context).recentLogs()) }
+    var sort by remember { mutableStateOf(MediaSort.Newest) }
+    var mediaSearch by remember { mutableStateOf("") }
+    var cameraFilter by remember { mutableStateOf("") }
+    var kindFilter by remember { mutableStateOf(MediaKindFilter.All) }
+    var minBytesFilter by remember { mutableStateOf("") }
+    var maxBytesFilter by remember { mutableStateOf("") }
+    var minPixelsFilter by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("Local media has not been indexed.") }
+    var macroName by remember { mutableStateOf("Google Photos review") }
+    var targetText by remember { mutableStateOf("com.google.android.apps.photos") }
+    var actionText by remember { mutableStateOf("More options") }
+    var delayText by remember { mutableStateOf("700") }
+    var repeatText by remember { mutableStateOf("3") }
+    var skipText by remember { mutableStateOf("1") }
+    var xText by remember { mutableStateOf("500") }
+    var yText by remember { mutableStateOf("800") }
+    var x2Text by remember { mutableStateOf("500") }
+    var y2Text by remember { mutableStateOf("300") }
+    var selectedAction by remember { mutableStateOf(MacroAction.TapText) }
+    var editorSteps by remember { mutableStateOf<List<MacroStep>>(emptyList()) }
+    val filteredMedia = filterLocalMedia(
+        items = media,
+        search = mediaSearch,
+        kind = kindFilter,
+        camera = cameraFilter,
+        minBytes = minBytesFilter.toLongOrNull(),
+        maxBytes = maxBytesFilter.toLongOrNull(),
+        minPixelArea = minPixelsFilter.toLongOrNull(),
+    )
+    val macroActions = listOf(
+        MacroAction.TapText, MacroAction.TapDescription, MacroAction.TapViewId,
+        MacroAction.TapCoordinates, MacroAction.SwipeCoordinates, MacroAction.LongPressCoordinates,
+        MacroAction.Back, MacroAction.Wait, MacroAction.IfTextExists, MacroAction.IfTextMissing,
+        MacroAction.LoopStart, MacroAction.LoopEnd,
+    )
+
+    val mediaPermissions = remember {
+        if (Build.VERSION.SDK_INT >= 34) arrayOf(
+            Manifest.permission.READ_MEDIA_IMAGES,
+            Manifest.permission.READ_MEDIA_VIDEO,
+            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+        ) else if (Build.VERSION.SDK_INT >= 33) arrayOf(
+            Manifest.permission.READ_MEDIA_IMAGES,
+            Manifest.permission.READ_MEDIA_VIDEO,
+        ) else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+    var googleBusy by remember { mutableStateOf(false) }
+    var googleStatus by remember { mutableStateOf("Google Photos is not connected.") }
+    var googleDownloads by remember {
+        mutableStateOf(java.io.File(context.filesDir, "google-photos").listFiles()?.filter { it.isFile }?.map { it.name }.orEmpty())
+    }
+    var pendingPickerSessionId by remember { mutableStateOf(GooglePickerSessionStore(context).load()) }
+    var resumePendingPicker by remember { mutableStateOf(false) }
+    var pickerImportJob by remember { mutableStateOf<Job?>(null) }
+    val authorizationClient = remember(context) { Identity.getAuthorizationClient(context) }
+
+    fun importGooglePhotos(accessToken: String, resumePending: Boolean = false) {
+        pickerImportJob = scope.launch {
+            googleBusy = true
+            googleDownloads = java.io.File(context.filesDir, "google-photos").listFiles()
+                ?.filter { it.isFile }?.map { it.name }.orEmpty()
+            try {
+                val client = GooglePhotosPickerClient(accessToken, context.filesDir)
+                val store = GooglePickerSessionStore(context)
+                val session = withContext(Dispatchers.IO) {
+                    if (resumePending) {
+                        val id = store.load() ?: throw IllegalStateException("There is no pending Picker session to resume.")
+                        client.getSession(id)
+                    } else {
+                        client.createSession().also { store.save(it.id) }
+                    }
+                }
+                pendingPickerSessionId = session.id
+                if (!session.mediaItemsSet) {
+                    googleStatus = if (resumePending) "Reopening the pending Google Photos selection…" else
+                        "Opening Google Photos. Select the media to import."
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(session.pickerUri)))
+                }
+                var current = session
+                var elapsed = 0L
+                while (!current.mediaItemsSet && elapsed < session.timeoutMs) {
+                    delay(current.pollIntervalMs)
+                    current = withContext(Dispatchers.IO) { client.getSession(session.id) }
+                    elapsed += current.pollIntervalMs
+                    googleStatus = if (current.mediaItemsSet) "Selection complete. Retrieving selected media…" else
+                        "Waiting for your selection in Google Photos… ${elapsed / 1000}s"
+                }
+                if (!current.mediaItemsSet) {
+                    withContext(Dispatchers.IO) { client.deleteSession(session.id) }
+                    store.clear()
+                    pendingPickerSessionId = null
+                    googleStatus = "Picker session timed out. Start a new selection."
+                    return@launch
+                }
+                val selected = withContext(Dispatchers.IO) { client.listMediaItems(session.id) }
+                if (selected.isEmpty()) {
+                    withContext(Dispatchers.IO) { client.deleteSession(session.id) }
+                    store.clear()
+                    pendingPickerSessionId = null
+                    googleStatus = "No media items were selected."
+                    return@launch
+                }
+                var downloadedNow = 0
+                val completedIds = store.completedMediaIds()
+                selected.forEachIndexed { index, item ->
+                    if (item.id !in completedIds) {
+                        googleStatus = "Downloading ${index + 1} of ${selected.size}: ${item.filename}"
+                        withContext(Dispatchers.IO) { client.download(item) }
+                        store.markMediaCompleted(item.id)
+                        downloadedNow++
+                        googleDownloads = java.io.File(context.filesDir, "google-photos").listFiles()
+                            ?.filter { it.isFile }?.map { it.name }.orEmpty()
+                    }
+                }
+                runCatching { withContext(Dispatchers.IO) { client.deleteSession(session.id) } }
+                store.clear()
+                pendingPickerSessionId = null
+                googleStatus = "Imported ${selected.size} selected item(s); downloaded ${downloadedNow} new file(s)."
+            } catch (cancelled: CancellationException) {
+                googleStatus = "Picker import paused. The current session is retained for resume."
+                throw cancelled
+            } catch (error: Exception) {
+                googleStatus = "Google Photos import failed: ${error.message ?: "unknown error"}. " +
+                    if (pendingPickerSessionId != null) "The Picker session is retained; use resume to retry." else ""
+            } finally {
+                googleBusy = false
+                pickerImportJob = null
+            }
+        }
+    }
+
+    val authorizationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            runCatching { authorizationClient.getAuthorizationResultFromIntent(result.data!!) }
+                .onSuccess { authorization ->
+                    val token = authorization.accessToken
+                    if (!token.isNullOrBlank()) {
+                        val resume = resumePendingPicker
+                        resumePendingPicker = false
+                        importGooglePhotos(token, resume)
+                    } else googleStatus = "Google did not return a Photos access token."
+                }
+                .onFailure { error -> googleStatus = "Google authorization failed: ${error.message ?: "unknown error"}" }
+        } else {
+            resumePendingPicker = false
+            googleStatus = "Google Photos authorization was cancelled."
+        }
+    }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { treeUri ->
+        if (treeUri != null) {
+            context.contentResolver.takePersistableUriPermission(
+                treeUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+            scope.launch {
+                val sourceFiles = java.io.File(context.filesDir, "google-photos").listFiles()?.filter { it.isFile }.orEmpty()
+                if (sourceFiles.isEmpty()) {
+                    googleStatus = "There are no imported Google Photos files to export."
+                    return@launch
+                }
+                googleBusy = true
+                var exported = 0
+                try {
+                    sourceFiles.forEachIndexed { index, file ->
+                        googleStatus = "Exporting ${index + 1} of ${sourceFiles.size}: ${file.name}"
+                        withContext(Dispatchers.IO) {
+                            val rootDocumentUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(
+                                treeUri,
+                                android.provider.DocumentsContract.getTreeDocumentId(treeUri),
+                            )
+                            val mime = java.net.URLConnection.guessContentTypeFromName(file.name) ?: "application/octet-stream"
+                            val destination = android.provider.DocumentsContract.createDocument(
+                                context.contentResolver,
+                                rootDocumentUri,
+                                mime,
+                                file.name,
+                            ) ?: throw IllegalStateException("Could not create ${file.name} in the selected folder.")
+                            try {
+                                file.inputStream().use { input ->
+                                    context.contentResolver.openOutputStream(destination, "w")?.use { output ->
+                                        input.copyTo(output, 64 * 1024)
+                                    } ?: throw IllegalStateException("Could not write ${file.name}.")
+                                }
+                            } catch (error: Exception) {
+                                runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, destination) }
+                                throw error
+                            }
+                        }
+                        exported++
+                    }
+                    googleStatus = "Exported ${exported} file(s) to the selected folder."
+                } catch (error: Exception) {
+                    googleStatus = "Export stopped after ${exported} file(s): ${error.message ?: "unknown error"}"
+                } finally {
+                    googleBusy = false
+                }
+            }
+        }
+    }
+
+    fun authorizeGooglePhotos(resume: Boolean) {
+        resumePendingPicker = resume
+        val request = AuthorizationRequest.builder()
+            .setRequestedScopes(listOf(Scope(GooglePhotosPickerClient.SCOPE)))
+            .build()
+        authorizationClient.authorize(request)
+            .addOnSuccessListener { authorization ->
+                if (authorization.hasResolution()) {
+                    val pendingIntent = authorization.pendingIntent
+                    if (pendingIntent != null) {
+                        authorizationLauncher.launch(IntentSenderRequest.Builder(pendingIntent.intentSender).build())
+                    } else {
+                        resumePendingPicker = false
+                        googleStatus = "Google authorization requires a resolution that was not returned."
+                    }
+                } else {
+                    val token = authorization.accessToken
+                    val shouldResume = resumePendingPicker
+                    resumePendingPicker = false
+                    if (!token.isNullOrBlank()) importGooglePhotos(token, shouldResume)
+                    else googleStatus = "Google did not return a Photos access token."
+                }
+            }
+            .addOnFailureListener { error ->
+                resumePendingPicker = false
+                googleStatus = "Google authorization unavailable: ${error.message ?: "check Google Play services"}"
+            }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        val granted = results.values.any { it }
+        if (granted) status = "Media access granted. Scan the device library."
+        else status = "Media permission was not granted."
+    }
+
+    fun scan(hashFiles: Boolean) {
+        val imageGranted = if (Build.VERSION.SDK_INT >= 33) {
+            context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
+                (Build.VERSION.SDK_INT >= 34 && context.checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED)
+        } else context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        val videoGranted = if (Build.VERSION.SDK_INT >= 33) {
+            context.checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
+        } else imageGranted
+        if (!imageGranted && !videoGranted) {
+            permissionLauncher.launch(mediaPermissions)
+            return
+        }
+        scope.launch {
+            busy = true
+            status = if (hashFiles) "Hashing media for exact duplicates…" else "Indexing local media…"
+            try {
+                val library = PhotoLibrary(context.contentResolver)
+                val indexed = withContext(Dispatchers.IO) {
+                    library.scan(includeImages = imageGranted, includeVideos = videoGranted).let { found ->
+                        if (hashFiles) found.map { item ->
+                            val exif = library.readExif(item)
+                            item.copy(
+                                sha256 = library.hash(item),
+                                perceptualHash = library.perceptualHash(item),
+                                cameraMake = exif?.make,
+                                cameraModel = exif?.model,
+                                exifDateTime = exif?.dateTimeOriginal,
+                            )
+                        } else found
+                    }
+                }
+                val nearMatches = withContext(Dispatchers.IO) { library.similarPairs(indexed) }
+                val bursts = withContext(Dispatchers.IO) { library.burstGroups(indexed) }
+                media = sortLocalMedia(indexed, sort)
+                similarPairs = nearMatches
+                burstGroups = bursts
+                val duplicateCount = library.exactDuplicates(indexed).sumOf { it.items.size }
+                status = "${indexed.size} items indexed · ${duplicateCount} exact-copy items · ${nearMatches.size} visually similar pairs · ${bursts.size} burst groups."
+            } catch (error: SecurityException) {
+                status = "Media access changed or is incomplete. Grant access again and rescan."
+            } catch (error: Exception) {
+                status = "Scan failed: ${error.message ?: "unknown error"}"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Photo Automation Studio", style = MaterialTheme.typography.titleLarge)
+        Text(
+            "Local indexing, exact-file analysis, and user-defined macros. Google Photos cloud media must be selected through its official Picker flow; device indexing only sees media Android grants access to.",
+            color = Ink.copy(alpha = 0.68f),
+        )
+        Button(
+            onClick = { authorizeGooglePhotos(false) },
+            enabled = !googleBusy,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(if (googleBusy) "importing Google Photos…" else "connect + import from Google Photos") }
+        if (pendingPickerSessionId != null) {
+            OutlinedButton(
+                onClick = { authorizeGooglePhotos(true) },
+                enabled = !googleBusy,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("resume pending Google Photos selection") }
+        }
+        StatusText(googleStatus)
+        if (pickerImportJob != null) {
+            TextButton(onClick = { pickerImportJob?.cancel() }) { Text("cancel import (resume later)") }
+        }
+        if (googleDownloads.isNotEmpty()) {
+            Text("Imported files", style = MaterialTheme.typography.titleMedium)
+            googleDownloads.forEach { name -> Text(name, color = Ink.copy(alpha = 0.72f)) }
+            OutlinedButton(
+                onClick = { exportLauncher.launch(null) },
+                enabled = !googleBusy,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("export imported files to folder") }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { scan(false) }, enabled = !busy) { Text("scan device") }
+            OutlinedButton(onClick = { scan(true) }, enabled = !busy) { Text("scan + hash + similarity") }
+        }
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Ink)
+        StatusText(status)
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            MediaSort.entries.forEach { option ->
+                FilterChip(
+                    selected = sort == option,
+                    onClick = {
+                        sort = option
+                        media = sortLocalMedia(media, option)
+                    },
+                    label = { Text(option.name.lowercase()) },
+                )
+            }
+        }
+        Text("Filters", style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(mediaSearch, { mediaSearch = it }, label = { Text("name, file type or metadata contains") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(cameraFilter, { cameraFilter = it }, label = { Text("camera make/model contains") }, modifier = Modifier.fillMaxWidth())
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            MediaKindFilter.entries.forEach { option ->
+                FilterChip(
+                    selected = kindFilter == option,
+                    onClick = { kindFilter = option },
+                    label = { Text(option.name.lowercase()) },
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(minBytesFilter, { minBytesFilter = it.filter(Char::isDigit) }, label = { Text("min bytes") }, modifier = Modifier.weight(1f))
+            OutlinedTextField(maxBytesFilter, { maxBytesFilter = it.filter(Char::isDigit) }, label = { Text("max bytes") }, modifier = Modifier.weight(1f))
+        }
+        OutlinedTextField(minPixelsFilter, { minPixelsFilter = it.filter(Char::isDigit) }, label = { Text("minimum pixel area") }, modifier = Modifier.fillMaxWidth())
+        Text("Camera metadata is read from image EXIF during scan + hash + similarity.", color = Ink.copy(alpha = 0.55f))
+        if (media.isNotEmpty()) {
+            val groups = media.filter { it.sha256 != null }.groupBy { it.sha256!! }.filterValues { it.size > 1 }
+            Text("${filteredMedia.size} shown / ${media.size} indexed · ${groups.size} exact duplicate groups", color = Good)
+            if (similarPairs.isNotEmpty()) {
+                Text("Visually similar candidates (not automatically removed)", style = MaterialTheme.typography.titleMedium)
+                similarPairs.take(50).forEach { pair ->
+                    Text("${pair.first.name} ↔ ${pair.second.name} · distance ${pair.distance}", color = Ink.copy(alpha = 0.72f))
+                }
+            }
+            if (burstGroups.isNotEmpty()) {
+                Text("${burstGroups.size} burst groups detected by capture-time proximity.", color = Ink.copy(alpha = 0.72f))
+            }
+            filteredMedia.take(100).forEach { item ->
+                Column(Modifier.fillMaxWidth().border(1.dp, Ink.copy(alpha = 0.18f)).padding(8.dp)) {
+                    Text(item.name)
+                    Text(
+                        "${item.kind.name.lowercase()} · ${item.mimeType ?: "unknown type"} · " +
+                            "${item.width ?: "?"}×${item.height ?: "?"} · ${item.sizeBytes} bytes",
+                        color = Ink.copy(alpha = 0.62f),
+                    )
+                    Text(item.sha256?.take(16) ?: "not hashed", color = Ink.copy(alpha = 0.45f))
+                    if (!item.cameraMake.isNullOrBlank() || !item.cameraModel.isNullOrBlank()) {
+                        Text(listOfNotNull(item.cameraMake, item.cameraModel).joinToString(" "), color = Ink.copy(alpha = 0.55f))
+                    }
+                    item.exifDateTime?.let { Text("EXIF: " + it, color = Ink.copy(alpha = 0.45f)) }
+                }
+            }
+            if (media.size > 100) Text("Showing first 100 items. Analysis covers the full indexed set.")
+        }
+
+        HorizontalDivider(color = Ink.copy(alpha = 0.18f))
+        Text("Macro editor", style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(macroName, { macroName = it }, label = { Text("macro name") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(targetText, { targetText = it }, label = { Text("target package") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(actionText, { actionText = it }, label = { Text("accessibility text to tap") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(delayText, { delayText = it }, label = { Text("delay after action (ms)") }, modifier = Modifier.fillMaxWidth())
+        Text("step action")
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            macroActions.forEach { action ->
+                FilterChip(
+                    selected = selectedAction == action,
+                    onClick = { selectedAction = action },
+                    label = { Text(action.name.lowercase()) },
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(repeatText, { repeatText = it }, label = { Text("loop count") }, modifier = Modifier.weight(1f))
+            OutlinedTextField(skipText, { skipText = it }, label = { Text("conditional skip steps") }, modifier = Modifier.weight(1f))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(xText, { xText = it }, label = { Text("x") }, modifier = Modifier.weight(1f))
+            OutlinedTextField(yText, { yText = it }, label = { Text("y") }, modifier = Modifier.weight(1f))
+            OutlinedTextField(x2Text, { x2Text = it }, label = { Text("x2") }, modifier = Modifier.weight(1f))
+            OutlinedTextField(y2Text, { y2Text = it }, label = { Text("y2") }, modifier = Modifier.weight(1f))
+        }
+        OutlinedButton(
+            onClick = {
+                val step = MacroStep(
+                    action = selectedAction,
+                    value = if (selectedAction in setOf(
+                        MacroAction.TapText, MacroAction.TapDescription, MacroAction.TapViewId,
+                        MacroAction.IfTextExists, MacroAction.IfTextMissing,
+                    )) actionText.trim() else "",
+                    x = xText.toFloatOrNull() ?: Float.NaN,
+                    y = yText.toFloatOrNull() ?: Float.NaN,
+                    x2 = x2Text.toFloatOrNull() ?: Float.NaN,
+                    y2 = y2Text.toFloatOrNull() ?: Float.NaN,
+                    delayMs = delayText.toLongOrNull()?.coerceIn(0L, 30_000L) ?: 700L,
+                    repeatCount = repeatText.toIntOrNull()?.coerceIn(1, 100) ?: 1,
+                    skipCount = skipText.toIntOrNull()?.coerceIn(0, 500) ?: 1,
+                )
+                editorSteps = editorSteps + step
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("add selected step") }
+        editorSteps.forEachIndexed { index, step ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("${index + 1}. ${step.action.name.lowercase()} ${step.value}".trim(), Modifier.weight(1f))
+                TextButton(onClick = { editorSteps = editorSteps.toMutableList().also { it.removeAt(index) } }) {
+                    Text("remove")
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = {
+                if (!context.isPhotoMacroServiceEnabled()) {
+                    status = "Enable the macro accessibility service first."
+                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                } else {
+                    context.sendBroadcast(
+                        Intent(PhotoMacroAccessibilityService.ACTION_RECORD_START)
+                            .setPackage(context.packageName)
+                            .putExtra(PhotoMacroAccessibilityService.EXTRA_NAME, macroName)
+                            .putExtra(PhotoMacroAccessibilityService.EXTRA_TARGET, targetText),
+                    )
+                    status = "Recording clicks in " + targetText + ". Switch to that app, interact, then return here to stop and save."
+                }
+            }) { Text("start recording") }
+            OutlinedButton(onClick = {
+                context.sendBroadcast(Intent(PhotoMacroAccessibilityService.ACTION_RECORD_STOP).setPackage(context.packageName))
+                macros = MacroStore(context).all()
+                macroLogs = MacroStore(context).recentLogs()
+                status = "Recording stopped. Captured semantic actions were saved."
+            }) { Text("stop + save") }
+        }
+        Button(
+            onClick = {
+                val steps = editorSteps.ifEmpty {
+                    listOf(MacroStep(MacroAction.TapText, actionText.trim(), delayMs = delayText.toLongOrNull()?.coerceIn(0L, 30_000L) ?: 700L))
+                }
+                val problem = validateMacroSteps(steps)
+                if (problem != null) {
+                    status = problem
+                } else {
+                    val macro = PhotoMacro(name = macroName.trim().ifBlank { "Untitled macro" }, targetPackage = targetText.trim(), steps = steps)
+                    MacroStore(context).save(macro)
+                    macros = MacroStore(context).all()
+                    editorSteps = emptyList()
+                    status = "Saved macro: ${macro.name}"
+                }
+            },
+            enabled = targetText.isNotBlank(),
+        ) { Text("save macro") }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
+                Text("accessibility settings")
+            }
+            OutlinedButton(onClick = {
+                if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(context)) {
+                    context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
+                } else {
+                    context.startService(Intent(context, PhotoMacroOverlayService::class.java))
+                }
+            }) { Text("show overlay") }
+        }
+        Text("Macros", style = MaterialTheme.typography.titleMedium)
+        if (macros.isEmpty()) Text("No macros saved.")
+        macros.forEach { macro ->
+            Column(Modifier.fillMaxWidth().border(1.dp, Ink.copy(alpha = 0.25f)).padding(8.dp)) {
+                Text(macro.name)
+                Text("${macro.targetPackage} · ${macro.steps.size} step(s)", color = Ink.copy(alpha = 0.6f))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        if (!context.isPhotoMacroServiceEnabled()) {
+                            status = "Enable the macro accessibility service before running macros."
+                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        } else if (!Settings.canDrawOverlays(context)) {
+                            status = "Grant overlay permission before running macros so pause/stop controls remain available."
+                            context.startActivity(
+                                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")),
+                            )
+                        } else {
+                            val targetIntent = context.packageManager.getLaunchIntentForPackage(macro.targetPackage)
+                            if (targetIntent == null) {
+                                status = "Target app is not installed: " + macro.targetPackage
+                            } else {
+                                val steps = JSONArray().apply {
+                                    macro.steps.forEach { step ->
+                                        put(JSONObject().apply {
+                                            put("action", step.action.name)
+                                            put("value", step.value)
+                                            put("x", step.x.toDouble())
+                                            put("y", step.y.toDouble())
+                                            put("x2", step.x2.toDouble())
+                                            put("y2", step.y2.toDouble())
+                                            put("delayMs", step.delayMs)
+                                            put("repeatCount", step.repeatCount)
+                                            put("skipCount", step.skipCount)
+                                        })
+                                    }
+                                }
+                                context.sendBroadcast(
+                                    Intent(PhotoMacroAccessibilityService.ACTION_RUN)
+                                        .setPackage(context.packageName)
+                                        .putExtra(PhotoMacroAccessibilityService.EXTRA_STEPS, steps.toString())
+                                        .putExtra(PhotoMacroAccessibilityService.EXTRA_TARGET, macro.targetPackage)
+                                        .putExtra(PhotoMacroAccessibilityService.EXTRA_NAME, macro.name),
+                                )
+                                context.startService(Intent(context, PhotoMacroOverlayService::class.java))
+                                targetIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                context.startActivity(targetIntent)
+                                status = "Macro queued. The target app is opening; playback begins after a short handoff."
+                            }
+                        }
+                    }) { Text("run") }
+                    TextButton(onClick = {
+                        MacroStore(context).delete(macro.id)
+                        macros = MacroStore(context).all()
+                    }) { Text("delete") }
+                }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Execution log", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            TextButton(onClick = { macroLogs = MacroStore(context).recentLogs() }) { Text("refresh") }
+        }
+        macroLogs.take(20).forEach { entry ->
+            Text(entry, color = Ink.copy(alpha = 0.58f))
+        }
+        Text(
+            "Macros stop if the foreground package changes or a requested accessibility target cannot be found. Destructive actions are deliberately not built in. Coordinate taps, long presses, swipes, conditional branches and bounded loops are supported by the macro editor.",
+            color = Ink.copy(alpha = 0.55f),
+        )
+    }
+}
+
+
+private fun android.content.Context.isPhotoMacroServiceEnabled(): Boolean {
+    val component = ComponentName(this, PhotoMacroAccessibilityService::class.java)
+    val enabled = Settings.Secure.getString(
+        contentResolver,
+        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+    ).orEmpty()
+    return enabled.split(':').any {
+        it.equals(component.flattenToString(), ignoreCase = true) ||
+            it.equals(component.flattenToShortString(), ignoreCase = true)
+    }
 }
