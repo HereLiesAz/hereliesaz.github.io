@@ -6,6 +6,7 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.UUID
 
 data class GooglePickerSession(
     val id: String,
@@ -82,7 +83,7 @@ class GooglePhotosPickerClient(
         val safeName = media.filename.replace(Regex("[^A-Za-z0-9._-]"), "_").take(120)
             .ifBlank { "google-photo" }
         val directory = File(privateFilesDir, "google-photos").apply { mkdirs() }
-        val output = File(directory, "${media.id.hashCode().toUInt().toString(16)}-$safeName")
+        val output = File(directory, "${UUID.randomUUID()}-$safeName")
         val connection = (URL(media.baseUrl + suffix).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 20_000
