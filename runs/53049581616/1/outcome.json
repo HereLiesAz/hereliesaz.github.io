@@ -1,0 +1,24 @@
+{
+  "repository": "HereLiesAz/hereliesaz.github.io",
+  "repository_id": "1148736516",
+  "workflow_path": ".github/workflows/theater_bake.yml",
+  "execution_repository": "HereLiesAz/workflows",
+  "run_id": "53049581616",
+  "attempt": "1",
+  "created_at": "2026-12-31T22:37:06Z",
+  "conclusion": "success",
+  "target_sha": "74e1efb5add58c8cb103b167ac47c1e90a182015",
+  "target_ref": "main",
+  "event": "workflow_dispatch",
+  "archive": {
+    "status": "complete",
+    "bytes": 76246,
+    "parts": [
+      {
+        "name": "logs.zip",
+        "bytes": 76246,
+        "sha": "5f6b990c42a58fdc651ae2e4851eb56ecd8265d4"
+      }
+    ]
+  }
+}
