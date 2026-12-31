@@ -54,7 +54,7 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
             addAction(ACTION_PAUSE)
             addAction(ACTION_STOP)
         }
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(commands, filter, RECEIVER_NOT_EXPORTED)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(commands, filter, android.content.Context.RECEIVER_NOT_EXPORTED)
         else @Suppress("DEPRECATION") registerReceiver(commands, filter)
     }
 
@@ -112,7 +112,7 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
         stepIndex = 0
         paused = false
         running = true
-        executeNext()
+        handler.postDelayed({ executeNext() }, 2_000L)
     }
 
     private fun executeNext() {
