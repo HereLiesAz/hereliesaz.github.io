@@ -1245,18 +1245,22 @@ private fun formatBytes(bytes: Long): String =
                     googleStatus = "No media items were selected."
                     return@launch
                 }
-                val saved = mutableListOf<String>()
+                var downloadedNow = 0
+                val completedIds = store.completedMediaIds()
                 selected.forEachIndexed { index, item ->
-                    googleStatus = "Downloading ${index + 1} of ${selected.size}: ${item.filename}"
-                    val downloaded = withContext(Dispatchers.IO) { client.download(item) }
-                    saved += downloaded.file.absolutePath
-                    googleDownloads = java.io.File(context.filesDir, "google-photos").listFiles()
-                        ?.filter { it.isFile }?.map { it.name }.orEmpty()
+                    if (item.id !in completedIds) {
+                        googleStatus = "Downloading ${index + 1} of ${selected.size}: ${item.filename}"
+                        withContext(Dispatchers.IO) { client.download(item) }
+                        store.markMediaCompleted(item.id)
+                        downloadedNow++
+                        googleDownloads = java.io.File(context.filesDir, "google-photos").listFiles()
+                            ?.filter { it.isFile }?.map { it.name }.orEmpty()
+                    }
                 }
-                withContext(Dispatchers.IO) { client.deleteSession(session.id) }
+                runCatching { withContext(Dispatchers.IO) { client.deleteSession(session.id) } }
                 store.clear()
                 pendingPickerSessionId = null
-                googleStatus = "Imported ${saved.size} selected item(s) into app-private storage."
+                googleStatus = "Imported ${selected.size} selected item(s); downloaded ${downloadedNow} new file(s)."
             } catch (error: Exception) {
                 googleStatus = "Google Photos import failed: ${error.message ?: "unknown error"}. " +
                     if (pendingPickerSessionId != null) "The Picker session is retained; use resume to retry." else ""
