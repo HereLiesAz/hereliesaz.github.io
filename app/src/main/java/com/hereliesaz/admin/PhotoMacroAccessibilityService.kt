@@ -131,9 +131,11 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
             return
         }
         val step = steps[stepIndex++]
-        val currentPackage = rootInActiveWindow?.packageName?.toString()
+        val activeRoot = rootInActiveWindow
+        val currentPackage = activeRoot?.packageName?.toString()
+        activeRoot?.recycle()
         if (step.action !in setOf(MacroAction.Wait, MacroAction.Back) &&
-            currentPackage != null && currentPackage != targetPackage
+            currentPackage != targetPackage
         ) {
             stopMacro()
             return
