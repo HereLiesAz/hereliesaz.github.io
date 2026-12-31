@@ -27,9 +27,9 @@ Google Photos API boundary: Picker sessions expose only items explicitly selecte
 
 - [x] Read repository instructions, Android architecture, existing tests, and current main head. Checked for prior task/lesson docs; no lessons file exists.
 - [x] Add architecture notes and the dedicated photos destination while preserving existing tabs.
-- [x] Implement accessibility service, overlay permission flow, draggable floating panel, macro model/store/editor/recorder/playback, semantic and coordinate gestures, conditional steps, bounded nested loops, pause/stop. Execution logging remains.
+- [x] Implement accessibility service, overlay permission flow, draggable floating panel, macro model/store/editor/recorder/playback, semantic and coordinate gestures, conditional steps, bounded nested loops, pause/stop, and bounded execution logs.
 - [x] Implement Google Identity authorization and Picker session create-poll-list-download flow with pagination, app-private imports and persisted imported files. Retry/resume handling and persisted session recovery remain.
-- [x] Implement local MediaStore inventory, basic sorting, streaming SHA-256 exact matching, sampled perceptual hashing and capture-time burst grouping. Multi-condition metadata filters remain.
+- [x] Implement local MediaStore inventory, EXIF camera metadata, multi-condition filtering, sorting, streaming SHA-256 exact matching, sampled perceptual hashing and capture-time burst grouping.
 - [x] Add SAF folder selection and batch export of imported Google Photos files. Retry/resume and cancellation remain.
 - [ ] Add/expand unit tests for macro serialization/validation, sorting, hashing/grouping, and Picker response parsing.
 - [x] Update `docs/ANDROID_ADMIN.md` with permissions, OAuth setup, API limitations, macro safety, and build instructions.
@@ -37,4 +37,4 @@ Google Photos API boundary: Picker sessions expose only items explicitly selecte
 
 ## Results review
 
-Initial native implementation committed on the feature branch: photos destination, MediaStore scanner, SHA-256 exact duplicate grouping, Google Photos Picker OAuth/session/download client, accessibility macro recorder/player, overlay pause/stop controls, and setup documentation. Build/test verification is still pending. Known incomplete scope: multi-condition metadata filters, retry/resume and execution logs.
+Initial native implementation committed on the feature branch: photos destination, MediaStore scanner, SHA-256 exact duplicate grouping, Google Photos Picker OAuth/session/download client, accessibility macro recorder/player, overlay pause/stop controls, and setup documentation. Build/test verification is still pending. Known incomplete scope: retry/resume and import cancellation.
