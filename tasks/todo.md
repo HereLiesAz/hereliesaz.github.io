@@ -54,3 +54,9 @@ Initial native implementation is on draft PR #99. It includes the photos destina
 - [x] Treat `--pending` with zero eligible images as a successful no-op, preserving seeded art-data for graph rebuild and validation.
 - [x] Add a regression test proving an empty pending queue returns success without invoking the baker.
 - [ ] Verify the central Theater Bake workflow on this branch and confirm it does not publish a shrunken corpus.
+
+
+## Theater Bake re-verification (2026-12-31)
+
+- [x] After the empty `--pending` queue fix merged, update the inert tracker to trigger the existing narrow push-on-tracker-change dispatch.
+- [ ] Verify the central Theater Bake completes successfully and preserves the seeded `art-data` corpus.
