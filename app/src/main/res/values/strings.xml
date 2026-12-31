@@ -1,1 +1,1 @@
-<?xml version="1.0" encoding="utf-8"?><resources><string name="app_name">HereLiesAz Admin</string></resources>
+<?xml version="1.0" encoding="utf-8"?><resources><string name="app_name">HereLiesAz Admin</string><string name="photo_macro_accessibility_description">Allows HereLiesAz Admin to execute user-created macros in the foreground app, including Google Photos. Actions are limited to the steps you configure and can be stopped from the floating panel.</string></resources>
