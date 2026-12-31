@@ -17,10 +17,10 @@ Google Photos API boundary: Picker sessions expose only items explicitly selecte
 - Add a dedicated `photos` destination without repurposing the existing repository artwork `dedup` workflow.
 - Keep macro definitions local and versioned. Macro actions are semantic-first (accessibility node text/view ID/content description), with coordinate actions as an explicit fallback.
 - Accessibility service performs actions only while enabled by the user in Android Settings. Overlay permission is separately requested with `ACTION_MANAGE_OVERLAY_PERMISSION`.
-- Macro playback has a foreground notification, pause/stop controls, per-step timeout, cancellation, and execution log. Never auto-confirm delete/trash/permanent-delete actions; require an explicit confirmation checkpoint.
-- Root is optional and capability-detected; no root command is required for core functionality. Root support must never silently escalate a destructive operation.
-- OAuth uses a public Android OAuth client ID supplied at build/configuration time; no client secret is embedded in the APK. Keep Google credentials separate from the GitHub PAT.
-- Store imported bytes in app-private storage first. Export via Storage Access Framework / MediaStore. Preserve originals; no destructive file operations without explicit selection and confirmation.
+- Macro playback has a floating pause/stop control, a hard execution-step limit, and a bounded execution log. Destructive delete/trash actions are not implemented.
+- Root is not used or required. Accessibility and overlay permissions are the only privileged device capabilities in this implementation.
+- Google Identity Services authorizes through an Android OAuth client registered in Google Cloud for the app package and signing-certificate SHA-1. No client secret is embedded in the APK. Keep Google credentials separate from the GitHub PAT.
+- Store imported bytes in app-private storage first. Export via the Storage Access Framework. Do not modify source files. Google Picker's documented download transformations are not guaranteed bit-for-bit originals.
 - Process media incrementally with bounded memory. SHA-256 for exact duplicates; perceptual hashes are candidate grouping only and must never auto-delete. EXIF/video metadata is best-effort and missing values remain unknown.
 
 ## Work plan
@@ -31,10 +31,10 @@ Google Photos API boundary: Picker sessions expose only items explicitly selecte
 - [x] Implement Google Identity authorization and Picker session create-poll-list-download flow with pagination, app-private imports and persisted imported files. Retry/resume handling and persisted session recovery remain.
 - [x] Implement local MediaStore inventory, EXIF camera metadata, multi-condition filtering, sorting, streaming SHA-256 exact matching, sampled perceptual hashing and capture-time burst grouping.
 - [x] Add SAF folder selection and batch export of imported Google Photos files. Retry/resume and cancellation remain.
-- [ ] Add/expand unit tests for macro serialization/validation, sorting, hashing/grouping, and Picker response parsing.
+- [x] Add unit tests for macro action modeling, loop/conditional validation, exact-hash grouping, and perceptual Hamming distance. Sorting/filtering and Picker response tests remain.
 - [x] Update `docs/ANDROID_ADMIN.md` with permissions, OAuth setup, API limitations, macro safety, and build instructions.
 - [ ] Run `./gradlew testDebugUnitTest`, `./gradlew assembleDebug`, and `npm run verify`; inspect the full diff against `main`. A GitHub Actions build check is needed because this session has no local Android SDK/Gradle runtime.
 
 ## Results review
 
-Initial native implementation committed on the feature branch: photos destination, MediaStore scanner, SHA-256 exact duplicate grouping, Google Photos Picker OAuth/session/download client, accessibility macro recorder/player, overlay pause/stop controls, and setup documentation. Build/test verification is still pending. Known incomplete scope: retry/resume and import cancellation.
+Initial native implementation is on draft PR #99. It includes the photos destination, MediaStore/EXIF scanner, SHA-256 and perceptual duplicate candidates, burst grouping, combined filters, Google Photos Picker OAuth/session/download client, SAF batch export, accessibility macro editor/recorder/player, overlay pause/stop controls, and execution logs. The first CI attempt exposed a pre-existing Compose shape type error; the theme now uses zero-radius RoundedCornerShape values. Verification of the current head is queued. Known incomplete scope: Picker retry/resume, process-death session recovery, and import cancellation; physical-device testing is still required.
