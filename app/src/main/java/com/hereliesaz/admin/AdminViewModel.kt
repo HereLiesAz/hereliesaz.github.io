@@ -19,7 +19,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.UUID
 
-enum class AdminTab { Art, Dedup, Add, Site, Settings }
+enum class AdminTab { Art, Dedup, Photos, Add, Site, Settings }
 
 class AdminViewModel(application: Application) : AndroidViewModel(application) {
     private val tokenStore = TokenStore(application)
