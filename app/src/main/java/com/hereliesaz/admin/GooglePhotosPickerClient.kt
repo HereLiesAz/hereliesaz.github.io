@@ -1,5 +1,6 @@
 package com.hereliesaz.admin
 
+import android.content.Context
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -84,25 +85,44 @@ class GooglePhotosPickerClient(
             .ifBlank { "google-photo" }
         val directory = File(privateFilesDir, "google-photos").apply { mkdirs() }
         val output = File(directory, "${UUID.randomUUID()}-$safeName")
-        val connection = (URL(media.baseUrl + suffix).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 20_000
-            readTimeout = 120_000
-            setRequestProperty("Authorization", "Bearer $accessToken")
-        }
-        try {
-            val status = connection.responseCode
-            if (status !in 200..299) throw IllegalStateException("Google media download failed (HTTP $status).")
-            connection.inputStream.use { input ->
-                FileOutputStream(output).use { destination -> input.copyTo(destination, 64 * 1024) }
+        var lastError: Exception? = null
+        repeat(3) { attempt ->
+            val connection = (URL(media.baseUrl + suffix).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 20_000
+                readTimeout = 120_000
+                setRequestProperty("Authorization", "Bearer $accessToken")
             }
-        } catch (error: Exception) {
-            output.delete()
-            throw error
-        } finally {
-            connection.disconnect()
+            try {
+                val status = connection.responseCode
+                if (status !in 200..299) {
+                    val failure = IllegalStateException("Google media download failed (HTTP $status).")
+                    if (status == 401 || status == 403 || (status in 400..499 && status !in setOf(408, 429))) {
+                        throw failure
+                    }
+                    lastError = failure
+                } else {
+                    connection.inputStream.use { input ->
+                        FileOutputStream(output).use { destination -> input.copyTo(destination, 64 * 1024) }
+                    }
+                    return DownloadedGoogleMedia(media, output)
+                }
+            } catch (error: Exception) {
+                if (error is IllegalStateException && error.message?.startsWith("Google media download failed") == true &&
+                    error.message?.contains("HTTP 4") == true && !error.message.orEmpty().contains("HTTP 408") &&
+                    !error.message.orEmpty().contains("HTTP 429")
+                ) {
+                    output.delete()
+                    throw error
+                }
+                lastError = error
+                output.delete()
+            } finally {
+                connection.disconnect()
+            }
+            if (attempt < 2) Thread.sleep(750L * (attempt + 1))
         }
-        return DownloadedGoogleMedia(media, output)
+        throw lastError ?: IllegalStateException("Google media download failed after retries.")
     }
 
     fun deleteSession(sessionId: String) {
@@ -161,5 +181,20 @@ class GooglePhotosPickerClient(
     companion object {
         const val SCOPE = "https://www.googleapis.com/auth/photospicker.mediaitems.readonly"
         private const val API_ROOT = "https://photospicker.googleapis.com/v1"
+    }
+}
+
+
+class GooglePickerSessionStore(context: Context) {
+    private val prefs = context.getSharedPreferences("google_picker_session", Context.MODE_PRIVATE)
+
+    fun save(sessionId: String) {
+        prefs.edit().putString("session_id", sessionId).apply()
+    }
+
+    fun load(): String? = prefs.getString("session_id", null)
+
+    fun clear() {
+        prefs.edit().remove("session_id").apply()
     }
 }
