@@ -170,7 +170,7 @@ class PhotoLibrary(private val resolver: ContentResolver) {
             val first = items[firstIndex]
             val second = items[secondIndex]
             val distance = perceptualDistance(first.perceptualHash!!, second.perceptualHash!!)
-            if (distance <= maxDistance && first.sha256 != second.sha256) SimilarPair(first, second, distance) else null
+            if (distance <= maxDistance && (first.sha256 == null || second.sha256 == null || first.sha256 != second.sha256)) SimilarPair(first, second, distance) else null
         }.sortedBy { it.distance }
     }
 
