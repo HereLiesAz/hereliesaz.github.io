@@ -38,13 +38,13 @@ class PhotoMacroOverlayService : Service() {
             val params = view.layoutParams as? WindowManager.LayoutParams ?: return@setOnTouchListener false
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    view.setTag(R.id.overlay_touch_x, event.rawX - params.x)
-                    view.setTag(R.id.overlay_touch_y, event.rawY - params.y)
+                    view.setTag(floatArrayOf(event.rawX - params.x, event.rawY - params.y))
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    params.x = (event.rawX - (view.getTag(R.id.overlay_touch_x) as Float)).toInt()
-                    params.y = (event.rawY - (view.getTag(R.id.overlay_touch_y) as Float)).toInt()
+                    val offsets = view.getTag() as? FloatArray ?: return@setOnTouchListener false
+                    params.x = (event.rawX - offsets[0]).toInt()
+                    params.y = (event.rawY - offsets[1]).toInt()
                     windowManager.updateViewLayout(view, params)
                     true
                 }
