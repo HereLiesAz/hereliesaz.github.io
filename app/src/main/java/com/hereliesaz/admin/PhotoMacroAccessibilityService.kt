@@ -21,11 +21,23 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
     private var paused = false
     private var running = false
     private var targetPackage = "com.google.android.apps.photos"
+    private var recording = false
+    private var recordingName = "Recorded macro"
+    private val recordedSteps = mutableListOf<MacroStep>()
+    private var lastRecordedAt = 0L
 
     private val commands = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 ACTION_RUN -> startMacro(intent)
+                ACTION_RECORD_START -> {
+                    recordingName = intent.getStringExtra(EXTRA_NAME).orEmpty().ifBlank { "Recorded macro" }
+                    targetPackage = intent.getStringExtra(EXTRA_TARGET).orEmpty().ifBlank { "com.google.android.apps.photos" }
+                    recordedSteps.clear()
+                    lastRecordedAt = System.currentTimeMillis()
+                    recording = true
+                }
+                ACTION_RECORD_STOP -> saveRecording()
                 ACTION_PAUSE -> {
                     paused = !paused
                     if (!paused && running) executeNext()
@@ -46,7 +58,37 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
         else @Suppress("DEPRECATION") registerReceiver(commands, filter)
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (!recording || event?.eventType != AccessibilityEvent.TYPE_VIEW_CLICKED) return
+        if (event.packageName?.toString() != targetPackage) return
+        val source = event.source ?: return
+        val action = when {
+            !source.contentDescription.isNullOrBlank() -> MacroAction.TapDescription
+            !source.text.isNullOrBlank() -> MacroAction.TapText
+            !source.viewIdResourceName.isNullOrBlank() -> MacroAction.TapViewId
+            else -> null
+        }
+        val value = when (action) {
+            MacroAction.TapDescription -> source.contentDescription?.toString().orEmpty()
+            MacroAction.TapText -> source.text?.toString().orEmpty()
+            MacroAction.TapViewId -> source.viewIdResourceName.orEmpty()
+            else -> ""
+        }
+        if (action != null && value.isNotBlank()) {
+            val now = System.currentTimeMillis()
+            recordedSteps += MacroStep(action, value, delayMs = (now - lastRecordedAt).coerceIn(250L, 10_000L))
+            lastRecordedAt = now
+        }
+        source.recycle()
+    }
+
+    private fun saveRecording() {
+        recording = false
+        if (recordedSteps.isNotEmpty()) {
+            MacroStore(this).save(PhotoMacro(name = recordingName, targetPackage = targetPackage, steps = recordedSteps.toList()))
+        }
+        recordedSteps.clear()
+    }
     override fun onInterrupt() = stopMacro()
 
     override fun onDestroy() {
@@ -144,6 +186,7 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
     private fun stopMacro() {
         running = false
         paused = false
+        recording = false
         handler.removeCallbacksAndMessages(null)
         steps = emptyList()
         stepIndex = 0
@@ -151,9 +194,12 @@ class PhotoMacroAccessibilityService : AccessibilityService() {
 
     companion object {
         const val ACTION_RUN = "com.hereliesaz.admin.PHOTO_MACRO_RUN"
+        const val ACTION_RECORD_START = "com.hereliesaz.admin.PHOTO_MACRO_RECORD_START"
+        const val ACTION_RECORD_STOP = "com.hereliesaz.admin.PHOTO_MACRO_RECORD_STOP"
         const val ACTION_PAUSE = "com.hereliesaz.admin.PHOTO_MACRO_PAUSE"
         const val ACTION_STOP = "com.hereliesaz.admin.PHOTO_MACRO_STOP"
         const val EXTRA_STEPS = "steps"
         const val EXTRA_TARGET = "target"
+        const val EXTRA_NAME = "name"
     }
 }
